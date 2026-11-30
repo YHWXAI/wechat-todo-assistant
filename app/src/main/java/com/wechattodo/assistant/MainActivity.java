@@ -17,6 +17,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Insets;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -28,26 +29,33 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
 import android.transition.ChangeBounds;
 import android.transition.TransitionManager;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.animation.PathInterpolator;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+import android.widget.AbsListView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ListPopupWindow;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.stream.Collectors;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -88,13 +96,16 @@ public final class MainActivity extends Activity {
     private Tab lastTaskTab = Tab.HOME;
     private long expandedTaskId = NO_EXPANDED_TASK;
     private boolean sortByDeadline;
+    private LinearLayout taskHeader;
     private TextView taskTitle;
     private TaskListScrollView taskScroll;
     private TextView status;
     private Button listenerButton;
     private Button remindersButton;
     private Button exactReminderButton;
+    private LinearLayout taskToolbar;
     private TextView count;
+    private View taskSort;
     private LinearLayout taskList;
     private UpdateController updates;
 
@@ -145,67 +156,109 @@ public final class MainActivity extends Activity {
     private View createTaskPage() {
         LinearLayout screen = column();
         screen.setAccessibilityPaneTitle(getText(R.string.app_name));
-        LinearLayout header = header(screen);
-        taskTitle = label(getString(R.string.app_name), 28, INK, true);
-        header.addView(taskTitle);
+        taskHeader = header(screen);
+        taskHeader.setVisibility(View.GONE);
+        taskTitle = label("", 28, INK, true);
+        taskHeader.addView(taskTitle);
 
-        taskScroll = new TaskListScrollView(this, this::collapseTaskCards);
+        taskScroll = new TaskListScrollView(this, () -> {
+            closeSwipedCardsExcept(null);
+            collapseTaskCards();
+        });
         LinearLayout page = scrollBody(screen, taskScroll);
+        taskToolbar = column();
+        taskToolbar.setGravity(Gravity.CENTER_VERTICAL);
         count = label("", 20, INK, true);
-        add(page, count, 12);
-        add(page, createTaskSortControl(), 8);
+        taskSort = createTaskSortControl();
+        taskToolbar.addView(count);
+        taskToolbar.addView(taskSort);
+        layoutTaskToolbar(true);
+        add(page, taskToolbar, 12);
         taskList = column();
         add(page, taskList, 0);
         return screen;
     }
 
+    private void layoutTaskToolbar(boolean home) {
+        taskToolbar.setOrientation(home ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams countParams = new LinearLayout.LayoutParams(
+                home ? 0 : LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+                home ? 1 : 0);
+        countParams.setMarginEnd(home ? dp(8) : 0);
+        count.setLayoutParams(countParams);
+
+        LinearLayout.LayoutParams sortParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sortParams.topMargin = home ? 0 : dp(8);
+        taskSort.setLayoutParams(sortParams);
+    }
+
     private View createTaskSortControl() {
         SharedPreferences preferences = getPreferences(MODE_PRIVATE);
         sortByDeadline = preferences.getBoolean(SORT_BY_DEADLINE, true);
+        String[] options = {getString(R.string.task_sort_added), getString(R.string.task_sort_deadline)};
+        int labelInset = dp(8);
 
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(4), 0, dp(4), 0);
-        GradientDrawable track = new GradientDrawable();
-        track.setColor(0xFFE5EDE9);
-        track.setCornerRadius(dp(24));
-        row.setBackground(track);
-
-        SeekBar sort = new SeekBar(this);
-        sort.setMax(1);
-        sort.setProgress(sortByDeadline ? 1 : 0);
-        sort.setMinimumHeight(dp(48));
+        Button sort = button(options[sortByDeadline ? 1 : 0], null);
+        sort.setMinWidth(0);
+        sort.setMinimumWidth(0);
+        sort.setPaddingRelative(labelInset, 0, 0, 0);
+        sort.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        sort.setTextSize(14);
+        sort.setLetterSpacing(0);
+        sort.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        sort.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_sort_dropdown, 0);
+        sort.setCompoundDrawableTintList(ColorStateList.valueOf(GREEN));
+        sort.setCompoundDrawablePadding(dp(8));
         sort.setContentDescription(getText(R.string.task_sort_label));
-        Button added = button(getString(R.string.task_sort_added), view -> sort.setProgress(0));
-        Button deadline = button(getString(R.string.task_sort_deadline), view -> sort.setProgress(1));
-        row.addView(added);
-        row.addView(sort, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        row.addView(deadline);
+        sort.setStateDescription(sort.getText());
 
-        Runnable showSelection = () -> {
-            added.setTextColor(sortByDeadline ? SUBTLE : GREEN);
-            deadline.setTextColor(sortByDeadline ? GREEN : SUBTLE);
-            sort.setStateDescription(getText(sortByDeadline ? R.string.task_sort_deadline : R.string.task_sort_added));
-        };
-        showSelection.run();
-        sort.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+        int rowHeight = Math.max(dp(40), sort.getLineHeight() + dp(8));
+        GradientDrawable surface = new GradientDrawable();
+        surface.setColor(WHITE);
+        surface.setCornerRadius(dp(12));
+        ListPopupWindow menu = new ListPopupWindow(this);
+        menu.setBackgroundDrawable(surface);
+        menu.setModal(true);
+        menu.setInputMethodMode(ListPopupWindow.INPUT_METHOD_NOT_NEEDED);
+        ArrayAdapter<String> choices = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1) {
             @Override
-            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                sortByDeadline = progress == 1;
-                preferences.edit().putBoolean(SORT_BY_DEADLINE, sortByDeadline).apply();
-                showSelection.run();
-                expandedTaskId = NO_EXPANDED_TASK;
-                taskScroll.scrollTo(0, 0);
-                showTasks();
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView item = (TextView) super.getView(position, convertView, parent);
+                item.setLayoutParams(new AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowHeight));
+                item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                item.setPaddingRelative(labelInset, 0, labelInset, 0);
+                item.setTextSize(14);
+                item.setLetterSpacing(0);
+                item.setTextColor(position == 0 ? GREEN : INK);
+                item.setTypeface(Typeface.DEFAULT, position == 0 ? Typeface.BOLD : Typeface.NORMAL);
+                return item;
             }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar bar) {}
-
-            @Override
-            public void onStopTrackingTouch(SeekBar bar) {}
+        };
+        menu.setAdapter(choices);
+        menu.setAnchorView(sort);
+        sort.setOnClickListener(view -> {
+            closeSwipedCardsExcept(null);
+            int current = sortByDeadline ? 1 : 0;
+            choices.clear();
+            choices.addAll(options[current], options[1 - current]);
+            menu.setWidth(sort.getWidth());
+            menu.setVerticalOffset(-(sort.getHeight() + rowHeight) / 2);
+            menu.show();
         });
-        return row;
+        menu.setOnItemClickListener((parent, view, position, id) -> {
+            menu.dismiss();
+            if (position == 0) return;
+
+            sortByDeadline = !sortByDeadline;
+            preferences.edit().putBoolean(SORT_BY_DEADLINE, sortByDeadline).apply();
+            sort.setText(options[sortByDeadline ? 1 : 0]);
+            sort.setStateDescription(sort.getText());
+            expandedTaskId = NO_EXPANDED_TASK;
+            taskScroll.scrollTo(0, 0);
+            showTasks();
+        });
+        return sort;
     }
 
     private View createSettingsPage() {
@@ -278,6 +331,8 @@ public final class MainActivity extends Activity {
         }
         int title = tab == Tab.DAILY ? R.string.daily_tasks : tab == Tab.WORK ? R.string.work_tasks : R.string.app_name;
         taskTitle.setText(title);
+        taskHeader.setVisibility(tab == Tab.HOME ? View.GONE : View.VISIBLE);
+        layoutTaskToolbar(tab == Tab.HOME);
         taskPage.setAccessibilityPaneTitle(getText(title));
         if (tab != lastTaskTab) {
             expandedTaskId = NO_EXPANDED_TASK;
@@ -362,22 +417,22 @@ public final class MainActivity extends Activity {
         if (clip == null || clip.getItemCount() != 1
                 || clip.getDescription().getTimestamp() != description.getTimestamp()
                 || isSensitive(clip.getDescription())) return;
-        preferences.edit().putLong(LAST_CLIPBOARD_TIMESTAMP, description.getTimestamp()).apply();
         CharSequence text = clip.getItemAt(0).getText();
         if (text == null || text.length() > ManualTaskDialog.MAX_BODY_LENGTH) return;
         String body = text.toString().strip();
-        TaskRules.Match task = TaskRules.chatTask(body);
-        if (task == null) return;
-
-        ZonedDateTime copiedAt = Instant.ofEpochMilli(description.getTimestamp()).atZone(ZoneId.systemDefault());
-        Long suggestedDeadline = TaskRules.clipboardDeadline(body, task, copiedAt, System.currentTimeMillis());
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.clipboard_prompt)
-                .setMessage(body)
-                .setNegativeButton(R.string.clipboard_no, null)
-                .setPositiveButton(R.string.clipboard_yes, (dialog, which) -> new ManualTaskDialog(this)
-                        .confirmClipboard(body, suggestedDeadline, this::saveManualTask))
-                .show();
+        RecipientRules.Decision decision = MonitoringRules.clipboard(body);
+        if (decision.action() == RecipientRules.Action.AUTO) {
+            long timestamp = description.getTimestamp();
+            ZonedDateTime copiedAt = Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault());
+            String content = decision.text();
+            TaskRules.Match task = TaskRules.notificationTask(content);
+            Long due = TaskRules.clipboardDeadline(content, task, copiedAt, System.currentTimeMillis());
+            if (TaskStore.get(this).add(TaskStore.CLIPBOARD_SOURCE, body, content, due, timestamp) != null) {
+                Reminders.scheduleNext(this);
+                TaskStore.signalChange(this);
+            }
+        }
+        preferences.edit().putLong(LAST_CLIPBOARD_TIMESTAMP, description.getTimestamp()).apply();
     }
 
     private static boolean isSensitive(ClipDescription description) {
@@ -456,7 +511,7 @@ public final class MainActivity extends Activity {
         List<TaskStore.Task> visible = TaskStore.get(this).list(sortByDeadline);
         if (selectedTab != Tab.HOME) {
             TaskCategory category = selectedTab == Tab.WORK ? TaskCategory.WORK : TaskCategory.DAILY;
-            visible = visible.stream().filter(task -> task.category() == category).toList();
+            visible = visible.stream().filter(task -> task.category() == category).collect(Collectors.toList());
         }
         TransitionManager.endTransitions(taskList);
         taskList.removeAllViews();
@@ -465,7 +520,15 @@ public final class MainActivity extends Activity {
             expandedTaskId = NO_EXPANDED_TASK;
         }
         int open = showTaskList(visible);
-        count.setText(getString(selectedTab == Tab.HOME ? R.string.open_task_count : R.string.filtered_task_count, open));
+        String countText = getString(R.string.task_count, open);
+        if (selectedTab == Tab.HOME) {
+            SpannableString emphasized = new SpannableString(countText);
+            emphasized.setSpan(new RelativeSizeSpan(1.6f), 0, Integer.toString(open).length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            count.setText(emphasized);
+        } else {
+            count.setText(countText);
+        }
         if (selectedTab != Tab.HOME) {
             add(taskList, label("识别和保存均在手机上进行。到期提醒可能受系统省电策略延迟。",
                     13, SUBTLE, false), 14);
@@ -490,13 +553,17 @@ public final class MainActivity extends Activity {
         TaskCardSource source = TaskCardSource.from(task);
         TaskCardView card = new TaskCardView(this, task, source, sourceIcon(source.app()), mode,
                 () -> confirmDelete(task),
-                () -> postponeTask(task), () -> completeTask(task));
+                () -> postponeTask(task), () -> completeTask(task), this::closeSwipedCardsExcept);
         taskCards.add(card);
         card.setOnClickListener(view -> {
+            if (card.closeSwipe()) return;
+            closeSwipedCardsExcept(card);
             if (expandedTaskId == task.id()) collapseTaskCards();
             else expandTaskCard(card, task.id());
         });
         card.setOnLongClickListener(view -> {
+            if (card.closeSwipe()) return true;
+            closeSwipedCardsExcept(card);
             new AlertDialog.Builder(this).setItems(new String[]{"编辑", "删除"}, (dialog, option) -> {
                 if (option == 0) editTask(task);
                 else confirmDelete(task);
@@ -504,6 +571,12 @@ public final class MainActivity extends Activity {
             return true;
         });
         return card;
+    }
+
+    private void closeSwipedCardsExcept(TaskCardView active) {
+        for (TaskCardView card : taskCards) {
+            if (card != active) card.closeSwipe();
+        }
     }
 
     private void expandTaskCard(TaskCardView card, long id) {

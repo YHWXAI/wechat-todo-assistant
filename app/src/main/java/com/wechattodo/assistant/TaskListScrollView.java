@@ -16,6 +16,7 @@ final class TaskListScrollView extends ScrollView {
     private float startY;
     private boolean tracking;
     private boolean verticalSwipe;
+    private boolean horizontalSwipe;
 
     TaskListScrollView(Context context, Runnable onVerticalSwipe) {
         super(context);
@@ -52,12 +53,15 @@ final class TaskListScrollView extends ScrollView {
                 startX = event.getX();
                 startY = event.getY();
                 tracking = true;
+                horizontalSwipe = false;
             }
             case MotionEvent.ACTION_MOVE -> {
-                float verticalDistance = Math.abs(event.getY() - startY);
-                if (tracking && verticalDistance > touchSlop && verticalDistance > Math.abs(event.getX() - startX)) {
+                float dx = Math.abs(event.getX() - startX);
+                float dy = Math.abs(event.getY() - startY);
+                if (tracking && Math.max(dx, dy) > touchSlop) {
                     tracking = false;
-                    verticalSwipe = true;
+                    horizontalSwipe = dx > dy;
+                    verticalSwipe = !horizontalSwipe;
                 }
             }
             case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> tracking = false;
@@ -72,6 +76,7 @@ final class TaskListScrollView extends ScrollView {
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent event) {
+        if (horizontalSwipe && event.getActionMasked() == MotionEvent.ACTION_MOVE) return false;
         // Consume the swipe even if the list is too short to scroll, so it cannot become a card tap.
         return super.onInterceptTouchEvent(event) || verticalSwipe;
     }

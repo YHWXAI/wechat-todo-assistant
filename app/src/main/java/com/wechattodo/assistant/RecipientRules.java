@@ -1,6 +1,7 @@
 package com.wechattodo.assistant;
 
 import java.text.Normalizer;
+import java.util.stream.Collectors;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -10,7 +11,7 @@ import java.util.regex.Pattern;
 
 final class RecipientRules {
     enum Context { GROUP, PRIVATE }
-    enum Action { AUTO, CONFIRM, IGNORE }
+    enum Action { AUTO, IGNORE }
     private enum Target { UNSPECIFIED, SELF, ALL, OTHER, UNCERTAIN, UNVERIFIED_MENTION }
     record Decision(Action action, String text) {}
     private record Address(Target target, int end, String lead) {}
@@ -31,9 +32,23 @@ final class RecipientRules {
     private static final Pattern GROUP_HEADING = Pattern.compile("^(?:分工(?:更新|安排)?|任务分配)[:：]\\s*");
     private static final Pattern MENTION_GROUP_LEAD = Pattern.compile("^(?:两位搭档|这两位|以下同学|请以下人员)\\s*(?=@)");
     private static final Pattern COPY_ONLY = Pattern.compile("^(?:这(?:条|里)只抄送你|转告你一下)(?=[,，。!]|$)");
-    private static final Pattern RECRUIT_HELP = Pattern.compile(
-            "(?:有人|哪位)[^。!?;\\r\\n]{1,45}(?:核对|办理|去|帮)[^。!?;\\r\\n]{1,25}[?？]"
-            + "\\s*需要(?:一位|一名)[^,。!?;]{1,18}(?:同事|组员|志愿者|成员)");
+    private static final Pattern INFORMATION_ONLY = Pattern.compile(
+            "^(?:这(?:条|份|张)(?:消息|资料|邮件)?|材料|资料|邮件|附件)?(?:只|仅)?"
+            + "(?:(?:发|转|抄)(?:送)?(?:给)?你(?:做|作|当|留)?(?:个)?(?:备忘|参考|底|存档|留档|印象)"
+            + "|(?:给你|供你)(?:参考|知悉|过目)|你(?:只要|只需)?(?:知悉|旁听|看结果|知道进度|等数字)(?:就好|就行|即可)?)"
+            + "(?:就好|即可|就行|一下|而已)?[。!?;]*$");
+    private static final Pattern OPTIONAL_PARTICIPATION = Pattern.compile(
+            "(?:是否参加.{0,3}自愿|(?<!不是)(?<!并非)自愿(?:参加|接龙|报名|领取)|有兴趣的(?:人|同事)?(?:再|可以)?(?:参加|报名|领取))(?:即可|就好|就行|吧)?[。!?;；]*$");
+    private static final Pattern UNRESOLVED_REFERENCE = Pattern.compile(
+            "(?:哪(?:件|项|份|个).{0,8}(?:还没定|没确定|没决定|没说|没想好)|(?:还没|尚未)(?:定|确定|决定|说清)(?:好)?(?:具体)?哪(?:件|项|份|个))");
+    private static final Pattern GENERIC_REQUEST = Pattern.compile(
+            "(?:把|将)?(?:那件事|这件事|那个|这个|那一项|这一项)(?:你)?(?:先|再|回头)?(?:处理|办|弄|跟进)"
+            + "|(?:处理|跟进|弄好|办好)(?:一下)?(?:那个|这个|那一项|这一项)");
+    // Notifications can lack the conversation turn that named the object.
+    private static final Pattern REFERENCE_ONLY = Pattern.compile(
+            "^(?:那就|你|请|麻烦你|记得|先|回头|到时|明天|后天|(?:下周|这周|周|星期)[一二三四五六日天]|明早|早上|上午|下午|晚上|中午|傍晚|下班|[零一二两三四五六七八九十0-9]+点半?|前|后|\\s)*"
+            + "(?:按(?:刚才|之前|前面|上面)说的办|(?:处理|弄好|办好)(?:一下)?(?:那个|这个)|把(?:那个|这个|那件事)(?:处理|办|弄)(?:一下)?)"
+            + "(?:[，,](?:弄完|办完|做好)?(?:通知我|回我|说一声)|[，,][^，,。!?;]{1,12}前回我)?[。!?;]*$");
     private static final Pattern ROLE_ONLY = Pattern.compile(
             "(?:这项|这件事)?只(?:需要|让)[^,，。!?;]{1,12}(?:做|处理|提交|参加)(?=[,，。!?;]|$)"
             + "|除[^,，。!?;]{1,12}外(?:都)?(?:不用|无需)(?:过去|参加|处理|提交)");
@@ -68,7 +83,7 @@ final class RecipientRules {
         this.mine = mine;
         this.ambiguous = ambiguous;
         knownNames = java.util.stream.Stream.of(mine, ambiguous, ALL).flatMap(Set::stream)
-                .distinct().sorted(Comparator.comparingInt(String::length).reversed()).toList();
+                .distinct().sorted(Comparator.comparingInt(String::length).reversed()).collect(Collectors.toList());
         String aliases = mine.stream().filter(name -> !ambiguous.contains(name)).map(Pattern::quote)
                 .collect(java.util.stream.Collectors.joining("|"));
         if (aliases.isEmpty()) {
@@ -99,10 +114,9 @@ final class RecipientRules {
         if (FORWARD.matcher(text).find()) {
             String tail = TaskRules.afterForwardedBlock(text);
             if (context == Context.PRIVATE && !tail.isEmpty()) return evaluateAll(tail, context);
-            return TaskRules.isChatTask(text) ? List.of(new Decision(Action.CONFIRM, text)) : List.of();
+            return List.of();
         }
         List<Decision> automatic = new ArrayList<>();
-        Decision candidate = null;
         for (Scope scope : scopes(text)) {
             Target target = scope.target();
             boolean uncertain = target == Target.UNCERTAIN || target == Target.UNVERIFIED_MENTION;
@@ -124,8 +138,17 @@ final class RecipientRules {
                     content = ROLE_ADDRESS.matcher(content).replaceFirst("");
                 }
             }
-            if (context == Context.GROUP && COPY_ONLY.matcher(content).find()) continue;
+            if (context == Context.GROUP) {
+                content = SENTENCE_CHUNKS.splitAsStream(content).filter(chunk -> {
+                    String sentence = chunk.strip();
+                    return !COPY_ONLY.matcher(sentence).find() && !INFORMATION_ONLY.matcher(sentence).matches();
+                }).collect(java.util.stream.Collectors.joining()).strip();
+                if (content.isEmpty()) continue;
+            }
             if (target == Target.ALL) {
+                content = SENTENCE_CHUNKS.splitAsStream(content)
+                        .filter(sentence -> !OPTIONAL_PARTICIPATION.matcher(withoutQuotes(sentence)).find())
+                        .collect(java.util.stream.Collectors.joining()).strip();
                 content = withoutExcludedTasks(content, ROLE_ONLY);
                 if (content.isEmpty()) continue;
             }
@@ -142,24 +165,27 @@ final class RecipientRules {
                 if (target == Target.ALL) unit = "@所有人 " + unit;
                 TaskRules.Match task = TaskRules.notificationTask(unit);
                 String selected = unit.equals(text) ? message : unit;
-                if (task != null && !TaskRules.needsTimingConfirmation(unit, task)
+                boolean unresolved = REFERENCE_ONLY.matcher(unit).matches()
+                        || GENERIC_REQUEST.matcher(unit).find()
+                        && UNRESOLVED_REFERENCE.matcher(withoutQuotes(unit)).find();
+                if (task != null && !unresolved && !TaskRules.needsTimingConfirmation(unit, task)
                         && (privateRequest || (routed && beginsWithTask(unit, task)))) {
                     Decision decision = new Decision(Action.AUTO, selected);
                     if (context == Context.PRIVATE) return List.of(decision);
                     if (!automatic.contains(decision)) automatic.add(decision);
-                } else if (candidate == null && (task != null || TaskRules.isChatTask(unit)
-                        || (context == Context.GROUP && target == Target.UNSPECIFIED && TaskRules.hasSchedule(unit)
-                        && RECRUIT_HELP.matcher(unit).find())
-                        || ((target == Target.SELF || uncertain) && TaskRules.isChatTask("@收件人 " + unit)))) {
-                    candidate = new Decision(Action.CONFIRM, selected);
                 }
             }
         }
-        return !automatic.isEmpty() ? automatic : candidate != null ? List.of(candidate) : List.of();
+        return automatic;
     }
 
     private static String withoutQuotes(String text) {
-        return QUOTE.matcher(text).replaceAll(match -> " ".repeat(match.group().length()));
+        var matcher = QUOTE.matcher(text);
+        var masked = new StringBuilder(text);
+        while (matcher.find()) {
+            for (int i = matcher.start(); i < matcher.end(); i++) masked.setCharAt(i, ' ');
+        }
+        return masked.toString();
     }
 
     private static String withoutExcludedTasks(String text, Pattern exemptionPattern) {
@@ -231,7 +257,7 @@ final class RecipientRules {
                 if (start + padding + address.end() < end) {
                     content.append(original, start + padding + address.end(), next);
                 }
-                pendingMention = startsWithMention && followedByComma && content.isEmpty();
+                pendingMention = startsWithMention && followedByComma && content.length() == 0;
             }
             afterComma = followedByComma;
             start = next;
@@ -347,6 +373,10 @@ final class RecipientRules {
     private Target standaloneName(String name) {
         return !ALL.contains(name) && (knownNames.contains(name) || COMMON_NICKNAME.matcher(name).matches())
                 ? target(name) : null;
+    }
+
+    boolean isOwnName(String name) {
+        return target(name) == Target.SELF;
     }
 
     private Target target(String name) {

@@ -11,6 +11,7 @@ import java.time.MonthDay;
 import java.time.YearMonth;
 import java.time.ZonedDateTime;
 import java.time.temporal.TemporalAdjusters;
+import java.util.stream.Collectors;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -22,10 +23,10 @@ final class TaskRules {
             + "修改|更新|安排|准备|跟进|联系|付款|支付|打电话|查|检查|核对|带|取|买|签|给|"
             + "做|煮|洗|拿|接|送|寄|收(?!据|入|益)|约|订|预约|写|读|看|打印|复印|扫描|"
             + "上传|下载|保存|转发|转账|缴费|报销|报名|登记|填写|补交|"
-            + "搬|换|修|贴|印(?=出来|好|一|两)|重传|补齐|补发|补全|缩短|画完|翻(?:一遍|一下)|报(?=一下|一声|个)|分享|填写|填|订|洗|过(?:一遍|一下|一眼)|教|垫(?=一下|付|上)|敲定|结掉|留(?=一|个|份|两|下)|约(?:一下)?复诊|续(?=一下|上)|量(?=一下|一量)|收好|冲销|另存|收拾|打扫|清理|关|锁|打印|扫描|办(?=好|完|一下|手续)|给(?!我|你|您|他|她)(?=[\\p{IsHan}0-9])|记(?=一下|下来|上)|翻(?=下|找)|叫醒|浇|喂|遛|倒|擦|添|备份|同步|打包|"
+            + "搬|换|修|贴|印(?=出来|好|一|两)|重传|补齐|补发|补全|缩短|画完|翻(?:一遍|一下)|报(?=一下|一声|个)|分享|填写|填|订|洗|过(?:一遍|一下|一眼)|教|垫(?=一下|付|上)|敲定|结掉|留(?=一|个|份|两|下)|约(?:一下)?复诊|续(?=一下|上)|(?:用卷尺)?(?:量|测)(?=一下|一量|一测|一遍|量|下|尺寸|内径|直径|长宽|净宽|净高|深度|厚度)|收好|冲销|另存|收拾|打扫|清理|关|锁|打印|扫描|办(?=好|完|一下|手续)|给(?!我|你|您|他|她)(?=[\\p{IsHan}0-9])|记(?=一下|下来|上)|翻(?=下|找)|叫醒|浇|喂|遛|倒|擦|添|备份|同步|打包|"
             + "领取|领(?=.{1,20})|缴(?=了|一下|清|好|完)|理发|量尺寸|传(?=上来|下来|到|给|过来)|装车|装袋|注销|刷(?=漆|一遍)|存(?=到|在|进)|拷(?=一|几|到)|丢(?=给|过来)|捎(?=一|两|点|袋|瓶|给)|"
             + "清(?=一下|干净|掉|完|洗)|找(?=一下|出来|回|好|到|一找|个|[\\p{IsHan}]{1,10}(?:签|盖章|核对|确认|登记))|改(?=成|为|好|一下|掉)|"
-            + "复查|复诊|吃|服药|去|跑|还(?!得|是|有|没|想|要|能|可以)|借|补|记下|取消|用|请假|"
+            + "复查|复诊|吃|服药|去|跑|还(?!得|是|有|没|想|要|能|可以|挺|蛮|很|比较|相当)|借|补|记下|取消|用|请假|"
             + "告诉|问|通知|提醒|私聊|验证|测试|部署|上线|发货|对接|对账|对一下|对齐|验收|回访|报到|"
             + "打卡|签到|复习|预习|背|抄|朗读|收听|测量|充电|拔|戴|摘|加|打开|关闭|"
             + "消毒|消掉|删掉|递|晾|泡|冻|炖|烤|择|切|清点|归还|上交|缴纳|续费|续签|退|退款|购买|订购|"
@@ -40,6 +41,8 @@ final class TaskRules {
             + "|到(?=[\\p{IsHan}]{1,12}(?:开会|签到|报到|集合|取件|复诊))";
     private static final Pattern ACTION = Pattern.compile("^(?:" + VERBS + ")");
     private static final Pattern DISPOSAL = Pattern.compile("^(?:把|将(?!于|在|会|要|来|近|由)).{1,32}?(?:" + VERBS + ")");
+    private static final Pattern GIG_WORK_PLAN = Pattern.compile(
+            "^(?:去)?跑(?:众包|外卖|网约车)(?:吧|哈|啊|哦|呀)?$");
     private static final Pattern BARE_CHORE = Pattern.compile(
             "^(?:做饭|做(?:早|午|晚)饭|买菜|取快递|拿快递|接孩子|倒垃圾|浇花|喂猫|喂狗|遛狗|洗衣服|洗碗)$");
     private static final Pattern REMINDER = Pattern.compile(
@@ -196,6 +199,11 @@ final class TaskRules {
     private static final Pattern NOTICE_ONLY = Pattern.compile(
             "^(?:(?:[^,。!?;]{0,14})道路封闭|门禁升级|[^,。!?;]{0,12}关店是营业时间说明"
             + "|[^,。!?;]{1,26}的人是(?:行政|财务|司机|值班员|他们))(?=[,。!?;]|$)");
+    private static final Pattern ERRAND_VISIT = Pattern.compile(
+            "下(?:一?次|回|趟)(?:你|您)?(?:再)?(?:去|来|到|过|回|经)|顺(?:便|路)|路过|经过(?=[^,。!?;]{1,16}(?:时|顺便|帮我|记得))"
+            + "|(?:回家|下班|回来|回去|到家|回公司|回单位)(?:的)?(?:路上|途中|顺手)"
+            + "|(?:去|到|回)[^,。!?;]{1,14}?(?:的时候|途中|路上)");
+    private static final Pattern ERRAND_DEADLINE = Pattern.compile("(?:之前|以前|为止|前)(?=[,。!?; ]|$|取|拿|交|寄|送|带|办|给|还|完成)");
     private static final Pattern EVENT_NOT_DEADLINE = Pattern.compile(
             "^(?:看见|等到|收到)[^,。!?;]{1,28}(?:以后|之后|后)再");
     private static final Pattern INLINE_SHIFT = Pattern.compile(
@@ -351,7 +359,7 @@ final class TaskRules {
         Matcher enumeration = TASK_ENUMERATION.matcher(message);
         boolean enumerated = enumeration.find();
         List<String> parts = (enumerated ? ENUMERATED_BOUNDARY.splitAsStream(message.substring(enumeration.end())) : TASK_BOUNDARY.splitAsStream(message))
-                .map(String::strip).toList();
+                .map(String::strip).collect(Collectors.toList());
         if (parts.size() < 2) return sameDayTasks(message);
         if (enumerated && parts.size() == 2) {
             List<String> inherited = sameDayTasks(String.join(",", parts));
@@ -389,6 +397,34 @@ final class TaskRules {
 
     static String afterForwardedBlock(String message) {
         return FORWARDED_BLOCK.matcher(message).replaceFirst("").stripLeading();
+    }
+
+    static boolean isUntimedErrand(String message) {
+        String text = MENTION.matcher(stripQuotedText(normalize(message))).replaceFirst("");
+        Matcher visit = ERRAND_VISIT.matcher(text);
+        if (!visit.find()) return false;
+        // Dates describing a receipt or a meeting in the object are not the time of the visit.
+        String before = text.substring(0, visit.start());
+        String after = text.substring(visit.end());
+        String[] clauses = before.split("[。;!?\n]", -1);
+        String trip = clauses[clauses.length - 1];
+        if (hasSchedule(DATE_REFERENCE.matcher(trip).replaceAll(" "))) return false;
+        // A secondary aside must not veto a complete task that precedes it.
+        if (before.matches("(?s).+[,。;!?]\\s*") && notificationTask(before) != null) return false;
+        Matcher deadline = DEADLINE.matcher(after);
+        if (deadline.find() && hasSchedule(after.substring(deadline.end()))) return false;
+        Matcher by = ERRAND_DEADLINE.matcher(after);
+        if (by.find() && hasSchedule(after.substring(0, by.start()))) return false;
+        // A separately worded request can still carry its own execution time.
+        for (String part : after.split("[,。;!?\n]")) {
+            String clause = RECIPIENT.matcher(part.strip()).replaceFirst("");
+            Matcher when = CONTEXT.matcher(clause);
+            if (when.lookingAt() && hasSchedule(when.group())) {
+                String action = clause.substring(when.end()).stripLeading();
+                if (!action.startsWith("的") && !action.startsWith("那场")) return false;
+            }
+        }
+        return true;
     }
 
     static boolean needsTimingConfirmation(String message, Match match) {
@@ -796,6 +832,10 @@ final class TaskRules {
         }
 
         String content = stripSentenceEnd(action);
+        // Without a recipient or request, a short gig-work plan is ambiguous in a notification.
+        if (!chat && !addressed && !requested && !reminded && GIG_WORK_PLAN.matcher(content).matches()) {
+            return false;
+        }
         if (timed && DIRECT_REQUEST.matcher(instruction).find() && (requested || !QUESTION_END.matcher(instruction).find())) return true;
         boolean disposal = DISPOSAL.matcher(content).find();
         if (disposal && !requested && !reminded && !imperativeDisposal && END_PARTICLE.matcher(action).find()) {

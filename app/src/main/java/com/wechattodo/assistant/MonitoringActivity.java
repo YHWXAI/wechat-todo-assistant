@@ -20,6 +20,7 @@ import android.widget.TextView;
 import com.wechattodo.assistant.MonitoringRules.App;
 import com.wechattodo.assistant.MonitoringRules.Conversation;
 
+import java.util.stream.Collectors;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -86,7 +87,7 @@ public final class MonitoringActivity extends Activity {
     }
 
     private List<Conversation> groups(App app) {
-        return settings.conversations(app).stream().filter(Conversation::group).toList();
+        return settings.conversations(app).stream().filter(Conversation::group).collect(Collectors.toList());
     }
 
     private void manage(App app, Button button) {
@@ -121,7 +122,7 @@ public final class MonitoringActivity extends Activity {
         aliases.setText(previous == null ? "" : String.join("、", previous.aliases()));
         add(fields, aliases, 5);
         CheckBox shared = new CheckBox(this);
-        shared.setText("群里有人和我同名，点名时请先确认");
+        shared.setText("群里有人和我同名，仅凭这个名字时跳过");
         shared.setChecked(previous != null && previous.sharedAlias());
         add(fields, shared, 4);
 

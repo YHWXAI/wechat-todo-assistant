@@ -1,9 +1,11 @@
 package com.wechattodo.assistant;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -13,6 +15,9 @@ import android.text.TextUtils;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -20,9 +25,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.time.ZoneId;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
-final class TaskCardView extends LinearLayout {
+final class TaskCardView extends FrameLayout {
     enum Mode { COLLAPSED, EXPANDED }
 
     private static final int INK = 0xFF19372B;
@@ -36,6 +42,11 @@ final class TaskCardView extends LinearLayout {
             0xFFDCECF1, 0xFFF3DFDC, 0xFFE2E7F0, 0xFFEFEBE0
     };
     private final TaskStore.Task task;
+    private final LinearLayout content;
+    private final LinearLayout swipeActions;
+    private final int swipeWidth;
+    private final int touchSlop;
+    private final Consumer<TaskCardView> onSwipeStarted;
     private final FrameLayout iconTile;
     private final TextView preview;
     private final TextView body;
@@ -46,21 +57,45 @@ final class TaskCardView extends LinearLayout {
     private final TextView expandedCountdown;
     private final LinearLayout actions;
     private Mode mode;
+    private boolean swipeOpen;
+    private boolean trackingSwipe;
+    private boolean swiping;
+    private float downX;
+    private float downY;
+    private float initialOffset;
 
     TaskCardView(Context context, TaskStore.Task task, TaskCardSource source, Drawable applicationIcon,
-                 Mode mode, Runnable delete, Runnable postpone, Runnable complete) {
+                 Mode mode, Runnable delete, Runnable postpone, Runnable complete,
+                 Consumer<TaskCardView> onSwipeStarted) {
         super(context);
         this.task = task;
-        setOrientation(VERTICAL);
+        this.onSwipeStarted = onSwipeStarted;
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        swipeWidth = dp(180);
         // Use the stored ID so the color stays with the task when its position changes.
-        GradientDrawable surface = rounded(CARD_COLORS[Math.floorMod(task.id() - 1, CARD_COLORS.length)], 22);
-        setBackground(new RippleDrawable(ColorStateList.valueOf(0x24225138), surface, null));
+        int color = CARD_COLORS[Math.floorMod(task.id() - 1, CARD_COLORS.length)];
+        setBackground(rounded(color, 22));
+        setClipToOutline(true);
         setFocusable(true);
+
+        swipeActions = new LinearLayout(context);
+        swipeActions.setLayoutDirection(LAYOUT_DIRECTION_LTR);
+        addSwipeAction(R.string.task_card_complete, complete, 0xFF3F8063, !task.done());
+        addSwipeAction(R.string.task_card_postpone, postpone, 0xFF996C25, !task.done());
+        addSwipeAction(R.string.task_card_delete, delete, 0xFFC2524B, true);
+        swipeActions.setVisibility(INVISIBLE);
+        swipeActions.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        addView(swipeActions, new FrameLayout.LayoutParams(swipeWidth, LayoutParams.MATCH_PARENT, Gravity.RIGHT));
+
+        content = column();
+        content.setDuplicateParentStateEnabled(true);
+        content.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24225138), new ColorDrawable(color), null));
+        addView(content, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         LinearLayout header = new LinearLayout(context);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setLayoutDirection(LAYOUT_DIRECTION_LTR);
-        addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        content.addView(header, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         iconTile = new FrameLayout(context);
         iconTile.setBackground(rounded(0x88FFFFFF, 12));
         iconTile.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -83,7 +118,7 @@ final class TaskCardView extends LinearLayout {
             fallback.setGravity(Gravity.CENTER);
             iconTile.addView(fallback, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         }
-        header.addView(iconTile, new LayoutParams(dp(42), dp(42)));
+        header.addView(iconTile, new LinearLayout.LayoutParams(dp(42), dp(42)));
 
         LinearLayout copy = column();
         LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1);
@@ -103,13 +138,13 @@ final class TaskCardView extends LinearLayout {
 
         LinearLayout times = column();
         times.setGravity(Gravity.END);
-        header.addView(times, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        header.addView(times, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
         deadline = text("", 12, INK, true);
         deadline.setGravity(Gravity.END);
         deadline.setMaxLines(1);
         deadline.setEllipsize(TextUtils.TruncateAt.END);
         deadline.setMaxWidth(dp(128));
-        times.addView(deadline, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        times.addView(deadline, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
         countdown = text("", 12, MUTED, false);
         countdown.setGravity(Gravity.END);
         countdown.setMaxLines(1);
@@ -121,28 +156,28 @@ final class TaskCardView extends LinearLayout {
             preview.setPaintFlags(preview.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
             body.setPaintFlags(body.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         }
-        addBelow(this, body, 10);
+        addBelow(content, body, 10);
         schedule = new LinearLayout(context);
         schedule.setGravity(Gravity.CENTER_VERTICAL);
         fullDeadline = text("", 14, MUTED, false);
-        LayoutParams deadlineParams = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1);
+        LinearLayout.LayoutParams deadlineParams = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1);
         deadlineParams.setMarginEnd(dp(8));
         schedule.addView(fullDeadline, deadlineParams);
         expandedCountdown = text("", 13, MUTED, false);
         expandedCountdown.setGravity(Gravity.END);
         expandedCountdown.setMaxWidth(dp(148));
-        schedule.addView(expandedCountdown, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-        LayoutParams scheduleParams = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        schedule.addView(expandedCountdown, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams scheduleParams = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         scheduleParams.topMargin = dp(12);
-        addView(schedule, scheduleParams);
+        content.addView(schedule, scheduleParams);
 
         actions = new LinearLayout(context);
         addCardAction(R.string.task_card_delete, delete, OVERDUE, true, 0);
         addCardAction(R.string.task_card_postpone, postpone, ACTIVE, !task.done(), 8);
         addCardAction(R.string.task_card_complete, complete, ACTIVE, !task.done(), 8);
-        LayoutParams actionParams = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         actionParams.topMargin = dp(8);
-        addView(actions, actionParams);
+        content.addView(actions, actionParams);
         setMode(mode);
     }
 
@@ -152,10 +187,10 @@ final class TaskCardView extends LinearLayout {
         boolean expanded = mode == Mode.EXPANDED;
         int horizontal = dp(expanded ? 18 : 12);
         int vertical = dp(expanded ? 16 : 8);
-        setPadding(horizontal, vertical, horizontal, vertical);
-        setMinimumHeight(dp(expanded ? 152 : 79));
+        content.setPadding(horizontal, vertical, horizontal, vertical);
+        content.setMinimumHeight(dp(expanded ? 152 : 79));
         setSelected(expanded);
-        setGravity(expanded ? Gravity.TOP : Gravity.CENTER_VERTICAL);
+        content.setGravity(expanded ? Gravity.TOP : Gravity.CENTER_VERTICAL);
         var iconParams = iconTile.getLayoutParams();
         iconParams.width = iconParams.height = dp(expanded ? 42 : 30);
         iconTile.setLayoutParams(iconParams);
@@ -166,6 +201,95 @@ final class TaskCardView extends LinearLayout {
         schedule.setVisibility(expanded ? VISIBLE : GONE);
         actions.setVisibility(expanded ? VISIBLE : GONE);
         refreshTime(System.currentTimeMillis());
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        int type = event.getActionMasked();
+        if (type == MotionEvent.ACTION_DOWN) {
+            downX = event.getX();
+            downY = event.getY();
+            initialOffset = content.getTranslationX();
+            trackingSwipe = true;
+        } else if (type == MotionEvent.ACTION_MOVE && event.getPointerCount() == 1) {
+            float dx = event.getX() - downX;
+            float dy = Math.abs(event.getY() - downY);
+            if (trackingSwipe && Math.max(Math.abs(dx), dy) > touchSlop) {
+                trackingSwipe = false;
+                if (Math.abs(dx) > dy) {
+                    swiping = true;
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    onSwipeStarted.accept(this);
+                    content.animate().cancel();
+                    swipeActions.setVisibility(VISIBLE);
+                }
+            }
+            if (swiping) content.setTranslationX(Math.max(-swipeWidth, Math.min(0, initialOffset + dx)));
+        } else if (type == MotionEvent.ACTION_POINTER_DOWN) {
+            trackingSwipe = false;
+        }
+
+        boolean handled = super.dispatchTouchEvent(event);
+        if (type == MotionEvent.ACTION_UP || type == MotionEvent.ACTION_CANCEL) {
+            trackingSwipe = false;
+            if (swiping) {
+                swiping = false;
+                float reveal = -content.getTranslationX();
+                boolean open = type == MotionEvent.ACTION_CANCEL ? swipeOpen
+                        : reveal >= swipeWidth * (swipeOpen ? 2f / 3 : 1f / 3);
+                settleSwipe(open);
+            }
+        }
+        return handled;
+    }
+
+    @Override
+    public boolean onInterceptTouchEvent(MotionEvent event) {
+        return swiping || super.onInterceptTouchEvent(event);
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (!swiping) return super.onTouchEvent(event);
+        cancelLongPress();
+        setPressed(false);
+        return true;
+    }
+
+    boolean closeSwipe() {
+        if (!swipeOpen) return false;
+        settleSwipe(false);
+        return true;
+    }
+
+    private void settleSwipe(boolean open) {
+        swipeOpen = open;
+        swipeActions.setImportantForAccessibility(open
+                ? IMPORTANT_FOR_ACCESSIBILITY_AUTO : IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        float target = open ? -swipeWidth : 0;
+        content.animate().cancel();
+        if (content.getTranslationX() == target || !ValueAnimator.areAnimatorsEnabled()) {
+            content.setTranslationX(target);
+            swipeActions.setVisibility(open ? VISIBLE : INVISIBLE);
+            return;
+        }
+        content.animate().translationX(target).setDuration(180).setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> swipeActions.setVisibility(swipeOpen ? VISIBLE : INVISIBLE)).start();
+    }
+
+    private void addSwipeAction(int label, Runnable listener, int color, boolean enabled) {
+        Button button = action(label, () -> {
+            if (closeSwipe()) listener.run();
+        });
+        button.setTextColor(0xFFFFFFFF);
+        button.setTextSize(14);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setPadding(0, 0, 0, 0);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), new ColorDrawable(color), null));
+        button.setEnabled(enabled);
+        if (!enabled) button.setAlpha(0.55f);
+        swipeActions.addView(button, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
     }
 
     long refreshTime(long now) {
@@ -205,14 +329,14 @@ final class TaskCardView extends LinearLayout {
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24225138), rounded(0x66FFFFFF, 10), null));
         button.setEnabled(enabled);
         if (!enabled) button.setAlpha(0.45f);
-        LayoutParams params = new LayoutParams(0, dp(48), 1);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1);
         params.setMarginStart(dp(spacing));
         actions.addView(button, params);
     }
 
     private LinearLayout column() {
         LinearLayout column = new LinearLayout(getContext());
-        column.setOrientation(VERTICAL);
+        column.setOrientation(LinearLayout.VERTICAL);
         return column;
     }
 

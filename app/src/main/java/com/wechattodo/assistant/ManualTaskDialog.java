@@ -6,7 +6,6 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -34,10 +33,6 @@ final class ManualTaskDialog {
 
     void show(TaskCategory preferred, Consumer<Entry> onSave) {
         showForm(null, null, preferred, false, R.string.manual_add, R.string.manual_save, onSave);
-    }
-
-    void confirmClipboard(String body, Long deadline, Consumer<Entry> onSave) {
-        showForm(body, deadline, null, false, R.string.clipboard_add, R.string.clipboard_save, onSave);
     }
 
     void edit(TaskStore.Task task, Consumer<Entry> onSave) {
@@ -92,9 +87,6 @@ final class ManualTaskDialog {
 
         AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(title)
                 .setView(scroll).setNegativeButton(R.string.cancel, null).setPositiveButton(saveLabel, null).create();
-        if (title == R.string.clipboard_add) {
-            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        }
         dialog.setOnShowListener(view -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(save -> {
             String editedBody = input.getText().toString().strip();
             if (editedBody.isBlank()) {

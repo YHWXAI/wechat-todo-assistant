@@ -41,6 +41,16 @@ class TaskRulesCheck {
         }
     }
     public static void main(String[] args) {
+        test("今天还挺多车", false, false);
+        test("今天还蛮堵的", false, false);
+        test("明天还钥匙", true, true);
+        test("明天去跑众包", false, true);
+        test("明天去跑外卖", false, true);
+        test("你明天去跑众包", true, true);
+        test("明天记得去跑众包", true, true);
+        test("明天去买菜", true, true);
+        due("明天去跑众包。明晚八点把订单明细发给我。", false, "2026-11-08T20:00");
+        due("今天还挺多车，明天下午三点记得整理文件夹", false, "2026-11-08T15:00");
         test("大家不要忘了点点一键三连哦，感谢", false, false);
         test("@所有人 大家记得点赞投币收藏哦！", false, false);
         test("可以用这个改不？", false, false);

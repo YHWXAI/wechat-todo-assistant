@@ -16,13 +16,14 @@ import java.util.Objects;
 
 final class TaskStore extends SQLiteOpenHelper {
     static final String CHANGED = "com.wechattodo.assistant.TASKS_CHANGED";
+    static final String CLIPBOARD_SOURCE = "剪贴板";
     static final String MANUAL_SOURCE = "手动添加";
     private static final long REPEAT_WINDOW = 2 * 60_000L;
     private static final long EVENT_RETENTION = 2 * 24 * 60 * 60_000L;
     private static final long FORMAT_MATCH_WINDOW = 12_000L;
     private static final String[] COLUMNS = {"_id", "source", "body", "due", "done", "reminded", "manual_category",
             "app_package", "sender", "original_body"};
-    private static final String PENDING = "due IS NOT NULL AND done = 0 AND reminded = 0";
+    private static final String PENDING = "withdrawn = 0 AND due IS NOT NULL AND done = 0 AND reminded = 0";
     private static TaskStore instance;
 
     record Origin(String packageName, String sender) {}
@@ -42,7 +43,7 @@ final class TaskStore extends SQLiteOpenHelper {
     }
 
     private TaskStore(Context context) {
-        super(context, "tasks.db", null, 7);
+        super(context, "tasks.db", null, 8);
     }
 
     @Override
@@ -53,6 +54,7 @@ final class TaskStore extends SQLiteOpenHelper {
                 + "app_package TEXT, sender TEXT, original_body TEXT)");
         database.execSQL("CREATE TABLE seen (fingerprint TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)");
         createNotificationHistory(database);
+        addRevisionFields(database);
     }
 
     @Override
@@ -65,11 +67,20 @@ final class TaskStore extends SQLiteOpenHelper {
             database.execSQL("ALTER TABLE tasks ADD COLUMN sender TEXT");
             database.execSQL("ALTER TABLE tasks ADD COLUMN original_body TEXT");
         }
+        if (previous < 8 && current >= 8) addRevisionFields(database);
         if (previous < 6 && current >= 6) createNotificationHistory(database);
         if (previous < 7 && current >= 7) {
             // This table held temporary fingerprints from the former screen reader.
             database.execSQL("DROP TABLE IF EXISTS chat_seen");
         }
+    }
+
+    private static void addRevisionFields(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN revision_thread TEXT");
+        db.execSQL("ALTER TABLE tasks ADD COLUMN revision_body TEXT");
+        db.execSQL("ALTER TABLE tasks ADD COLUMN revision_time INTEGER");
+        db.execSQL("ALTER TABLE tasks ADD COLUMN withdrawn INTEGER NOT NULL DEFAULT 0");
+        db.execSQL("CREATE INDEX revision_source ON tasks(revision_thread,revision_body,revision_time)");
     }
 
     private static void createNotificationHistory(SQLiteDatabase database) {
@@ -93,6 +104,11 @@ final class TaskStore extends SQLiteOpenHelper {
     }
 
     Task add(String source, String original, String body, Long due, long messageTime, Origin origin, long observedAt) {
+        return add(source, original, body, due, messageTime, origin, observedAt, null, null);
+    }
+
+    Task add(String source, String original, String body, Long due, long messageTime, Origin origin, long observedAt,
+             String thread, String revisionBody) {
         long now = System.currentTimeMillis();
         String fingerprint = fingerprint(source, original, messageTime);
         long window = messageTime > 0 ? EVENT_RETENTION : REPEAT_WINDOW;
@@ -121,7 +137,25 @@ final class TaskStore extends SQLiteOpenHelper {
                     return null;
                 }
             }
+            if (origin == null && CLIPBOARD_SOURCE.equals(source)) {
+                try (Cursor existing = database.query("tasks", new String[]{"_id"},
+                        "withdrawn=0 AND done = 0 AND (body = ? OR original_body = ?) AND " + (due == null ? "due IS NULL" : "due = ?"),
+                        due == null ? new String[]{body, original} : new String[]{body, original, due.toString()},
+                        null, null, null, "1")) {
+                    if (existing.moveToFirst()) {
+                        database.setTransactionSuccessful();
+                        return null;
+                    }
+                }
+            }
             long id = insertTask(database, source, body, due, null, origin);
+            if (thread != null && revisionBody != null) {
+                ContentValues link = new ContentValues();
+                link.put("revision_thread", thread);
+                link.put("revision_body", revisionBody);
+                link.put("revision_time", observedAt);
+                database.update("tasks", link, "_id = ?", args(id));
+            }
             database.setTransactionSuccessful();
             return new Task(id, source, body, due, false, false, null, origin, null);
         } finally {
@@ -181,6 +215,36 @@ final class TaskStore extends SQLiteOpenHelper {
         return database.insertOrThrow("tasks", null, values);
     }
 
+    // Include previously withdrawn, edited and completed matches in the ambiguity check.
+    // A replay must not select a different card just because one candidate is no longer active.
+    Long withdraw(String thread, TaskRevision.Target target, long received) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            long earliest = target.originalTime() > 0 ? target.originalTime() : received - 86400000L;
+            long latest = target.originalTime() > 0 ? target.originalTime() : received - 1;
+            String[] where = {thread, target.text(), Long.toString(earliest), Long.toString(latest)};
+            boolean adjacent = target.originalTime() > 0;
+            try (Cursor rows = db.query("tasks", new String[]{"_id", "revision_time"},
+                    adjacent ? TaskRevision.MATCH : TaskRevision.EXACT_MATCH,
+                    adjacent ? where : new String[]{thread, target.text()},
+                    null, null, null, "2")) {
+                if (rows.getCount() != 1 || !rows.moveToFirst()) return null;
+                long stamp = rows.getLong(1);
+                if (stamp < earliest || stamp > latest) return null;
+                long id = rows.getLong(0);
+                ContentValues change = new ContentValues();
+                change.put("withdrawn", 1);
+                if (db.update("tasks", change, TaskRevision.ACTIVE, args(id)) != 1)
+                    return null;
+                db.setTransactionSuccessful();
+                return id;
+            }
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     Task nextReminder() {
         try (Cursor cursor = getReadableDatabase().query("tasks", COLUMNS, PENDING, null,
                 null, null, "due", "1")) {
@@ -189,7 +253,7 @@ final class TaskStore extends SQLiteOpenHelper {
     }
 
     List<Task> list(boolean sortByDeadline) {
-        return query(null, sortByDeadline ? "done, due IS NULL, due, _id DESC" : "done, _id DESC");
+        return query("withdrawn = 0", sortByDeadline ? "done, due IS NULL, due, _id DESC" : "done, _id DESC");
     }
 
     List<Task> pendingReminders() {
@@ -226,11 +290,13 @@ final class TaskStore extends SQLiteOpenHelper {
     }
 
     boolean postpone(long id, long due) {
-        ContentValues values = new ContentValues();
-        values.put("due", due);
-        values.put("reminded", 0);
-        return getWritableDatabase().update("tasks", values, "_id = ? AND done = 0 AND (due IS NULL OR due < ?)",
-                new String[]{Long.toString(id), Long.toString(due)}) == 1;
+        try (var stmt = getWritableDatabase().compileStatement("UPDATE tasks SET due=?, reminded=0, "
+                + "original_body=COALESCE(original_body,body) WHERE _id=? AND withdrawn=0 AND done=0 AND (due IS NULL OR due<?)")) {
+            stmt.bindLong(1, due);
+            stmt.bindLong(2, id);
+            stmt.bindLong(3, due);
+            return stmt.executeUpdateDelete() == 1;
+        }
     }
 
     boolean edit(long id, String body, Long due) {
