@@ -104,11 +104,6 @@ final class TaskStore extends SQLiteOpenHelper {
     }
 
     Task add(String source, String original, String body, Long due, long messageTime, Origin origin, long observedAt) {
-        return add(source, original, body, due, messageTime, origin, observedAt, null, null);
-    }
-
-    Task add(String source, String original, String body, Long due, long messageTime, Origin origin, long observedAt,
-             String thread, String revisionBody) {
         long now = System.currentTimeMillis();
         String fingerprint = fingerprint(source, original, messageTime);
         long window = messageTime > 0 ? EVENT_RETENTION : REPEAT_WINDOW;
@@ -149,13 +144,6 @@ final class TaskStore extends SQLiteOpenHelper {
                 }
             }
             long id = insertTask(database, source, body, due, null, origin);
-            if (thread != null && revisionBody != null) {
-                ContentValues link = new ContentValues();
-                link.put("revision_thread", thread);
-                link.put("revision_body", revisionBody);
-                link.put("revision_time", observedAt);
-                database.update("tasks", link, "_id = ?", args(id));
-            }
             database.setTransactionSuccessful();
             return new Task(id, source, body, due, false, false, null, origin, null);
         } finally {
@@ -213,36 +201,6 @@ final class TaskStore extends SQLiteOpenHelper {
             values.put("sender", origin.sender());
         }
         return database.insertOrThrow("tasks", null, values);
-    }
-
-    // Include previously withdrawn, edited and completed matches in the ambiguity check.
-    // A replay must not select a different card just because one candidate is no longer active.
-    Long withdraw(String thread, TaskRevision.Target target, long received) {
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        try {
-            long earliest = target.originalTime() > 0 ? target.originalTime() : received - 86400000L;
-            long latest = target.originalTime() > 0 ? target.originalTime() : received - 1;
-            String[] where = {thread, target.text(), Long.toString(earliest), Long.toString(latest)};
-            boolean adjacent = target.originalTime() > 0;
-            try (Cursor rows = db.query("tasks", new String[]{"_id", "revision_time"},
-                    adjacent ? TaskRevision.MATCH : TaskRevision.EXACT_MATCH,
-                    adjacent ? where : new String[]{thread, target.text()},
-                    null, null, null, "2")) {
-                if (rows.getCount() != 1 || !rows.moveToFirst()) return null;
-                long stamp = rows.getLong(1);
-                if (stamp < earliest || stamp > latest) return null;
-                long id = rows.getLong(0);
-                ContentValues change = new ContentValues();
-                change.put("withdrawn", 1);
-                if (db.update("tasks", change, TaskRevision.ACTIVE, args(id)) != 1)
-                    return null;
-                db.setTransactionSuccessful();
-                return id;
-            }
-        } finally {
-            db.endTransaction();
-        }
     }
 
     Task nextReminder() {

@@ -35,6 +35,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".SuggestionActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity=".suggestions" android:theme="@style/SuggestionTheme" />
+        <receiver android:name=".Suggestions" android:exported="false" />
         <activity android:name=".MonitoringActivity" android:exported="false" />
         <service
             android:name=".WeChatListener"

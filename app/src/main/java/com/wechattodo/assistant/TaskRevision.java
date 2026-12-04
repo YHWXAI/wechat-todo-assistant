@@ -1,26 +1,10 @@
 package com.wechattodo.assistant;
 
-import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Interpret a closed change instruction. A partial title is never a withdrawal key. */
+/** Interpret a closed change instruction. Only a separate new assignment can create a card. */
 final class TaskRevision {
-    static final String MATCH = "revision_thread=? AND revision_body=? AND revision_time BETWEEN ? AND ?";
-    static final String EXACT_MATCH = "revision_thread=? AND revision_body=?";
-    static final String ACTIVE = "_id=? AND done=0 AND withdrawn=0 AND original_body IS NULL";
-
-    // Split only an independently introduced follow-up. Leave exceptions and qualifications intact.
-    private static final Pattern NEXT_JOB = Pattern.compile("[。！!；;]\\s*(?=另外(?:请|麻烦|你)|另有一件事)");
-    static int nextJob(MonitoringRules.Channel channel, String body) {
-        Matcher split = NEXT_JOB.matcher(body);
-        while (split.find()) {
-            if (isChangeCommand(channel,body.substring(0,split.start()))) return split.end();
-        }
-        return -1;
-    }
-
-    record Target(String text, long originalTime) {}
     private static final Pattern ADDRESS = Pattern.compile("^@([^@\\s，,。:：]{1,50})[\\s，,:：]+");
     private static final String PREVIOUS = "(?:刚才那(?:条|项|件事)|刚发的那条|上一(?:条|项)|上条|前面那(?:件事|项))";
     private static final String PERSON = "(?:我自己|我|(?:老|小)[\\p{IsHan}]{1,3}|@[\\p{L}0-9_-]{1,30})";
@@ -34,7 +18,6 @@ final class TaskRevision {
         return STATUS_QUESTION.matcher(unaddress(channel, body)).matches();
     }
 
-    private static final Pattern OWNER_AT = Pattern.compile("(?:改派给|换成|改由|改让)@?([^\\s，,。！!]+?)(?:\\s*(?:负责|接手|处理|来做|来办))?[。！!.]?$");
     private static final String REF = "(?:群里前头说的那个|上(?:一条|一项|面那条|面那件|条)|前(?:一条|面那项)|刚(?:才|刚)(?:说的|那项|那条|那个活|那件事)|那(?:件事|项|个活)|这(?:一项|一单|件事|个活)|另一(?:件|项)|以前说的那件)(?:的事|那件事|说的那件)?";
     private static final Pattern POINTER = Pattern.compile("^(?:(?:补个名字|漏写经办人了|刚才忘了点你|麻烦|辛苦|请|那就|还是|至于)|[，,\\s])*"
             + "(?:(?:" + REF + ")[，,\\s]*(?:(?:就|是|麻烦|请|还是|由|让|换|交给|直接|算|归|得|要|给|改由|改派给|拜托|这次|就请|来|你|您|我|负责|接手|跟进|处理|办|做|安排|接|一下|了|吧|哈|啦|哦|的|下|就行)|\\s)+"
@@ -68,30 +51,25 @@ final class TaskRevision {
         return ref;
     }
 
-    static boolean isChangeCommand(MonitoringRules.Channel channel, String body) {
-        String command = unaddress(channel, body);
-        return EXACT.matcher(command).matches() || ADJACENT.matcher(command).matches();
-    }
+    private static final Pattern PREFIX_CANCEL = Pattern.compile("^(?:取消|撤回|作废)\\s*[「“][^」”]+[」”][。.!！]?$");
+    private static final Pattern NEXT = Pattern.compile("(?:[。.!！；;，,]|[」”])\\s*(?:另外|另有一件事|换一件)[，,：:\\s]*");
+    private static final Pattern CHANGE_CLAUSE = Pattern.compile("不用.{0,6}了|改由|改派|改让|取消|作废|撤回");
 
-    static Target target(MonitoringRules.Channel channel, String body, List<NotificationHistory.Turn> prior, long at) {
-        String command = unaddress(channel,body);
-        if (channel.kind() == RecipientRules.Context.GROUP && command.equals(body.strip())) return null;
-        Matcher quote = EXACT.matcher(command);
-        boolean exact = quote.matches();
-        if (exact && (command.charAt(0) == '「') != (command.charAt(quote.end(1)) == '」')) return null;
-        if (!exact && !ADJACENT.matcher(command).matches()) return null;
-        String directive = exact ? command.substring(quote.end(1)+1) : command;
-        Matcher assigned = OWNER_AT.matcher(directive);
-        if (assigned.find()) {
-            String name = assigned.group(1);
-            if (channel.kind() != RecipientRules.Context.GROUP && !name.equals("我") && !name.equals("我自己")) return null;
-            if (channel.recipients().isOwnName(name) || name.matches("所有人|全体成员")
-                    || name.matches(".*(?:负责|接手|处理|来做|来办)$")) return null;
+    /** Ignore the change to an old card. Keep an independently addressed new assignment. */
+    static String newAssignment(String text) {
+        if (!CHANGE_CLAUSE.matcher(text).find() && !text.contains("换成")) return text;
+        Matcher addressee = ADDRESS.matcher(text);
+        String address = addressee.find() ? addressee.group() : "";
+        String body = text.substring(address.length());
+        Matcher next = NEXT.matcher(body);
+        if (next.find()) {
+            String first = body.substring(0, next.start() + 1);
+            if (CHANGE_CLAUSE.matcher(first).find() && !first.matches("(?s).*(?:示例|话术|举例|比如|假如|要是|如果).*")
+                    && !first.matches("(?s).*[「“][^」”]*$")) {
+                String job = body.substring(next.end()).stripLeading();
+                return job.startsWith("@") ? job : address + job;
+            }
         }
-        if (exact) return new Target(unaddress(channel,quote.group(1)),0);
-        if (prior.isEmpty()) return null;
-        var last=prior.get(prior.size()-1);
-        if (last.time()<=0 || at<=last.time() || at-last.time()>30000L) return null;
-        return new Target(unaddress(channel,last.body()),last.time());
+        return EXACT.matcher(body).matches() || PREFIX_CANCEL.matcher(body).matches() || ADJACENT.matcher(body).matches() ? "" : text;
     }
 }

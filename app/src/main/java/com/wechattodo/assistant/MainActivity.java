@@ -285,10 +285,25 @@ public final class MainActivity extends Activity {
                         Uri.fromParts("package", getPackageName(), null))));
         add(permissions, exactReminderButton, 4);
 
+        LinearLayout suggestions = card();
+        add(page,suggestions,12);
+        android.widget.Switch toggle = new android.widget.Switch(this);
+        toggle.setText("智能待办建议");
+        toggle.setTextSize(17);
+        toggle.setTextColor(INK);
+        toggle.setMinimumHeight(dp(48));
+        toggle.setChecked(Suggestions.enabled(this));
+        toggle.setOnCheckedChangeListener((v,on)->Suggestions.enable(this,on));
+        add(suggestions,toggle,0);
+        add(suggestions,label("明确时间的待办自动添加。时间不确定时，先发静音通知，确认后才添加。关闭后将清除待确认建议。",14,SUBTLE,false),4);
+        add(suggestions,button("建议提醒时间",v->showSuggestedTimes()),4);
+        add(suggestions,button("建议通知与横幅设置",v->openSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()))),4);
+
         LinearLayout monitoring = card();
         add(page, monitoring, 12);
         add(monitoring, label(getString(R.string.group_monitoring), 17, INK, true), 0);
-        add(monitoring, label("群名和群昵称可以帮助识别群里发给你的待办。", 14, SUBTLE, false), 6);
+        add(monitoring, label("微信私聊自动识别。微信群请先登记群名和本人群昵称，只有明确 @ 你的交办才会建卡。", 14, SUBTLE, false), 6);
         add(monitoring, button("管理群聊资料", view -> startActivity(
                 new Intent(this, MonitoringActivity.class))), 4);
 
@@ -309,6 +324,21 @@ public final class MainActivity extends Activity {
         updates = new UpdateController(this, updateStatus, check, install, () -> selectedTab == Tab.SETTINGS);
         add(updater, button("用浏览器下载", view -> updates.openDownloadPage()), 0);
         return screen;
+    }
+
+    private void showSuggestedTimes() {
+        var slots=SuggestionPolicy.Slot.values();
+        String[] rows=new String[slots.length];
+        for(int i=0;i<slots.length;i++) rows[i]=slots[i].label+"     "+Suggestions.time(this,slots[i]);
+        new AlertDialog.Builder(this).setTitle("建议时间 · 连续三次确认相同调整后自动记住")
+            .setItems(rows,(dialog,index)->{
+                var slot=slots[index];
+                var time=Suggestions.time(this,slot);
+                new android.app.TimePickerDialog(this,(picker,h,m)->{
+                    Suggestions.setTime(this,slot,java.time.LocalTime.of(h,m));
+                    showSuggestedTimes();
+                },time.getHour(),time.getMinute(),true).show();
+            }).setNegativeButton("关闭",null).show();
     }
 
     private void selectTab(Tab tab) {

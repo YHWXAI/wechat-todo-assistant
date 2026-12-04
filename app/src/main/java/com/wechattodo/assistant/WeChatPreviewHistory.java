@@ -26,6 +26,19 @@ final class WeChatPreviewHistory {
         }
     }
 
+    // Some unregistered groups expose only a title and "speaker: message".
+    // Do not interpret a clock (e.g. 14:30) or a URL as a speaker.
+    static boolean foreignSender(String raw, String title) {
+        String content = COUNT.matcher(raw).replaceFirst("");
+        if (content.startsWith("[有人@我]") || content.startsWith("[有人提到了我]")
+                || content.matches("(?s).*@[^@\\n]{1,40}\u2005.*")) return true;
+        Matcher prefix = SENDER.matcher(content);
+        if (!prefix.find()) return false;
+        String name = MonitoringRules.normalize(prefix.group(1));
+        return !name.equals(title) && !TaskRules.hasSchedule(name) && !(name.matches(".*[0-9]{1,2}$") && content.substring(prefix.end()).matches("[0-9]{2}.*")) && !name.matches(".*[，。！？,!?].*")
+                && !name.matches("https?|提醒|时间|地址|地点|注意|任务|备注|通知|截止时间");
+    }
+
     private record Entry(String title, String sender, boolean group, Line line, long time,
                          List<NotificationHistory.Turn> prior) {}
     private final LinkedHashMap<String, Entry> recent = new LinkedHashMap<>();

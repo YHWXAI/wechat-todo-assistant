@@ -109,7 +109,7 @@ final class TaskRules {
             + "|^(?:回|打)(?:一下|个)?(?:[\\p{IsHan}0-9]{1,14}的)?电话|^给我(?:回|来|打)?(?:个)?电话");
     private static final String CONDITION_ACTION = "(?=请|麻烦|记得|别忘|顺手|顺便|把|将)";
     private static final Pattern CONDITION = Pattern.compile(
-            "^(?:(?:如果|要是|假如|万一|一旦|遇到|等|用完).{1,40}?(?:就\\s*|" + CONDITION_ACTION + ")"
+            "^(?:(?:如果|要是|假如|万一|一旦|遇到|等(?!会|下)|用完).{1,40}?(?:就\\s*|" + CONDITION_ACTION + ")"
             + "|(?:收到|拿到|取到|签收|[^,。!?;]{1,16}没).{1,20}?(?:以后|之后|前|后)\\s*" + CONDITION_ACTION + ")");
     private static final Pattern DIRECT_REQUEST = Pattern.compile(
             "^(?:退我|发(?:给)?我|回(?:复)?我|转(?:发|给)我|通知我|联系我|告诉我|叫我|拍给我|私聊我|喊我|给我(?:一|两|几|[0-9]|[^,。!?;\\n]{1,18}(?:表|稿|件|材料|凭证)|回(?:个|一下)?|[^,。!?;\\n]{1,20}(?:号码|手机号|电话号|地址|收件信息))|过一下|过一眼)");
@@ -177,6 +177,21 @@ final class TaskRules {
     private static final Pattern INFRA_NOTICE = Pattern.compile("^(?:临时|计划)?停[水电气暖](?:了)?[。!]*$");
     private static final Pattern WITHDRAWAL_ACTION = Pattern.compile(
             "^(?:([\\p{IsHan}0-9]{1,16}?)(?=先|暂时|就))?(?:先|暂时|就)?(?:别|不要|不用)(?:再)?([\\p{IsHan}]{1,12}?)(?:了)?$");
+    private static final Pattern ATTENDANCE_HEADING = Pattern.compile(
+            "(?:考勤)?(?:上班|下班|早班|晚班|外勤)?(?:打卡|签到|签退)(?:提醒|通知)[。.!！:：]?");
+    private static final Pattern SERVICE_HEADING = Pattern.compile("(?:上班|下班|签到|签退)提醒[。.!！:：]?");
+    private static final Pattern SENTENCE_PIECES = Pattern.compile("(?<=[。！？!?；;\\n])|(?<=提醒[:：])|(?<=通知[:：])|(?<=[,，])(?=\\s*(?:另外|另有一件事))");
+    private static final Pattern EITHER_ACTOR = Pattern.compile(
+            "(?:还是|或者)\\s*(?:由|让)?(?:我|你|您|他|她)(?:们)?(?:自己|亲自|这边)?(?:先|再|直接|来)?"
+            + "(?:来|去|过来|过去|留|坐|乘|开|骑|打车|步行|走|搭|转|送|取|拿|接|负责|" + VERBS + ")");
+    private static final Pattern FIRST_ACTOR = Pattern.compile("(?:你|您|我|他|她)");
+    private static final Pattern CLARIFY_CHOICE = Pattern.compile(
+            "(?:请(?:你|您)?|帮我|替我|麻烦(?:你|您)?|记得|需要你)(?:先|再)?(?:确认|核实|核对|问清|问一下|查清|查一下|决定|选一下)");
+    private static final Pattern UNASSIGNED_PLAN = Pattern.compile(
+            "(?:这事|这件事|的事|人选|由谁|谁去|还|暂时)(?:还|暂时|也)?(?:没定|未定|不定)|谁(?:负责|去|来)(?:送|取|接|跑)");
+    private static final Pattern OBSERVATION = Pattern.compile("(?:排队的)?人(?:真|太|挺|还真|有点|特别)(?:多|少)");
+    private static final Pattern ASIDE = Pattern.compile("^(?:到时候别忘了这事|时间定了|[^,，。！？!?]{0,20}(?:明天|今天|下回)再(?:聊|讨论|商量)(?:也行|吧)?)[，,。]\\s*(?:但(?:是)?)?");
+    private static final Pattern SETTLED = Pattern.compile("^还是(?:请|麻烦)?(?:你|您)(.+?)吧$");
     private static final Pattern ALTERNATIVE_QUESTION = Pattern.compile("还是(?:我|你|他|她|我们|你们)(?:来|去|做|发|买|处理)");
     private static final Pattern LOCAL_CANCEL = Pattern.compile(
             "(?:(?:这|的)(?:件事|事|条)(?:先放一放|先搁一搁|先搁着|先撤回|先别做|先不提了|撤了|作废|我自己来)|已经交过了?(?:不用再交)?|这单(?:已|已经)签收了|这(?:件事|事)(?:已经|刚才)(?:找[^,。!?;]{1,12})?(?:弄完|办完|处理完|做好)了?|(?:的)?安排作废|这个[^,。!?;]{0,6}(?:已|已经)结项了)"
@@ -200,7 +215,7 @@ final class TaskRules {
             "^(?:(?:[^,。!?;]{0,14})道路封闭|门禁升级|[^,。!?;]{0,12}关店是营业时间说明"
             + "|[^,。!?;]{1,26}的人是(?:行政|财务|司机|值班员|他们))(?=[,。!?;]|$)");
     private static final Pattern ERRAND_VISIT = Pattern.compile(
-            "下(?:一?次|回|趟)(?:你|您)?(?:再)?(?:去|来|到|过|回|经)|顺(?:便|路)|路过|经过(?=[^,。!?;]{1,16}(?:时|顺便|帮我|记得))"
+            "(?:啥时候|什么时候|哪天)(?:你)?去|(?:你)?要是正好去|下(?:一?次|回|趟)(?:你|您)?(?:再)?(?:去|来|到|过|回|经)|顺(?:便|路)|路过|经过(?=[^,。!?;]{1,16}(?:时|顺便|帮我|记得))"
             + "|(?:回家|下班|回来|回去|到家|回公司|回单位)(?:的)?(?:路上|途中|顺手)"
             + "|(?:去|到|回)[^,。!?;]{1,14}?(?:的时候|途中|路上)");
     private static final Pattern ERRAND_DEADLINE = Pattern.compile("(?:之前|以前|为止|前)(?=[,。!?; ]|$|取|拿|交|寄|送|带|办|给|还|完成)");
@@ -446,8 +461,60 @@ final class TaskRules {
         return match == null ? stripQuotedText(normalize(message)) : match.clause();
     }
 
+    // Remove only complete non-assignments. Keep independent requests and the addressing
+    // prefix so removing a sentence cannot turn a request to another person into ours.
+    static String assignmentText(String message, boolean attendanceService) {
+        if (message == null) return "";
+        message = TaskRevision.newAssignment(message);
+        Matcher aside = ASIDE.matcher(message);
+        if (aside.find() && hasSchedule(message.substring(aside.end()))) message = message.substring(aside.end());
+        if (!message.contains("还是") && !message.contains("或者") && !message.contains("提醒")
+                && !message.contains("通知") && !UNASSIGNED_PLAN.matcher(message).find()
+                && !OBSERVATION.matcher(message).find()) return message;
+        StringBuilder kept = new StringBuilder();
+        boolean changed = false;
+        Matcher quoted = QUOTED_CONTENT.matcher(message);
+        Matcher boundary = SENTENCE_PIECES.matcher(message);
+        boolean hasQuote = quoted.find();
+        int start = 0;
+        while (start < message.length()) {
+            int end = boundary.find() ? boundary.start() : message.length();
+            while (hasQuote && quoted.end() <= end) hasQuote = quoted.find();
+            if (hasQuote && quoted.start() < end && end < quoted.end()) continue;
+            String piece = message.substring(start, end);
+            String plain = normalize(piece);
+            Matcher mention = MENTION.matcher(plain);
+            String prefix = mention.find() ? mention.group() : "";
+            String words = plain.substring(prefix.length()).strip();
+            Matcher either = EITHER_ACTOR.matcher(words);
+            boolean choice = false;
+            if (either.find() && !QUOTED_CONTENT.matcher(words).find()) {
+                String before = words.substring(0, either.start());
+                String firstOption = before.stripTrailing();
+                if (firstOption.endsWith(",")) {
+                    firstOption = firstOption.substring(0, firstOption.length() - 1);
+                }
+                firstOption = firstOption.substring(firstOption.lastIndexOf(',') + 1);
+                choice = FIRST_ACTOR.matcher(firstOption).find() && !CLARIFY_CHOICE.matcher(before).find();
+            }
+            boolean pending = UNASSIGNED_PLAN.matcher(words).find() && !CLARIFY_CHOICE.matcher(words).find()
+                    && !words.matches(".*(?:但|另外|不过|先请|先帮我|先记得|照常).+")
+                    && !QUOTED_CONTENT.matcher(words).find();
+            boolean observation = OBSERVATION.matcher(words).find() && !words.matches(".*(?:请|麻烦|帮我|记得|统计|核对|查一下|数一下).*");
+            if (pending || observation || ATTENDANCE_HEADING.matcher(words).matches()
+                    || attendanceService && SERVICE_HEADING.matcher(words).matches() || choice) {
+                if (end < message.length()) kept.append(prefix);
+                changed = true;
+            } else {
+                kept.append(piece);
+            }
+            start = end;
+        }
+        return changed ? kept.toString().strip() : message;
+    }
+
     private static Assessment assess(String message, boolean chat) {
-        String original = normalize(message);
+        String original = normalize(assignmentText(message, false));
         String unquoted = stripQuotedText(original);
         Match english = EnglishTaskRules.match(unquoted);
         if (english != null) return new Assessment(english, false);
@@ -527,6 +594,14 @@ final class TaskRules {
                         carry = schedule + " ";
                         continue;
                     }
+                }
+                Matcher settled = SETTLED.matcher(stripSentenceEnd(combined));
+                if (settled.matches() && !sentence.contains("?") && !withdraws(combined, following)
+                        && isTaskClause("请你" + settled.group(1), false, true, chat, false)) {
+                    String rest = stripContext(following);
+                    String time = following.substring(0, following.length() - rest.length()).strip();
+                    boolean arrival = rest.isEmpty() || rest.matches("(?:到|来|在).{0,15}(?:等我|碰面|见面|集合|门口|车站|医院|前台)");
+                    return new Assessment(new Match(combined, arrival && hasSchedule(time) ? time : ""), false);
                 }
                 String withoutTime = stripContext(combined);
                 String withoutRecipient = RECIPIENT.matcher(withoutTime).replaceFirst("");
@@ -983,6 +1058,10 @@ final class TaskRules {
                 || NUMERIC_DATE.matcher(text).find() || CHINESE_DATE.matcher(text).find() || SHORT_DATE.matcher(text).find()
                 || RELATIVE.matcher(text).find() || WEEKDAY.matcher(text).find() || LAST_WORKDAY.matcher(text).find() || MONTH_END.matcher(text).find()
                 || YEAR_END.matcher(text).find() || DAY_OF_MONTH.matcher(text).find();
+    }
+
+    static boolean precise(String text) {
+        return TIME.matcher(text).find() || durationIn(text) != null;
     }
 
     static boolean hasSchedule(String text) {

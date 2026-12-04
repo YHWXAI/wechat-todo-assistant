@@ -39,6 +39,13 @@ final class ManualTaskDialog {
         showForm(task.body(), task.due(), task.manualCategory(), true, R.string.edit_task, R.string.manual_save, onSave);
     }
 
+    private boolean suggestion;
+
+    void suggest(String body,long due,Consumer<Entry> save) {
+        suggestion=true;
+        showForm(body,due,null,true,R.string.suggestion_title,R.string.manual_save,save);
+    }
+
     void postpone(Long currentDeadline, Consumer<Long> onSave) {
         ZonedDateTime now = ZonedDateTime.now();
         long earliest = Math.max(now.toInstant().toEpochMilli(), currentDeadline == null ? 0 : currentDeadline);
@@ -87,11 +94,19 @@ final class ManualTaskDialog {
 
         AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(title)
                 .setView(scroll).setNegativeButton(R.string.cancel, null).setPositiveButton(saveLabel, null).create();
+        if (suggestion) {
+            clear.setVisibility(View.GONE);
+            dialog.setOnDismissListener(ignored -> activity.finish());
+        }
         dialog.setOnShowListener(view -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(save -> {
             String editedBody = input.getText().toString().strip();
             if (editedBody.isBlank()) {
                 input.setError(activity.getString(R.string.manual_empty_error));
                 input.requestFocus();
+                return;
+            }
+            if (suggestion && (due == null || due <= System.currentTimeMillis())) {
+                Toast.makeText(activity,"请选择未来的提醒时间",Toast.LENGTH_SHORT).show();
                 return;
             }
             TaskCategory category = categories == null ? preferred : switch (categories.getSelectedItemPosition()) {
@@ -127,7 +142,7 @@ final class ManualTaskDialog {
     private void showDeadline(Button deadline, Button clear) {
         if (due == null) deadline.setText(R.string.manual_deadline);
         else deadline.setText(activity.getString(R.string.manual_deadline_value, TaskTime.full(due, ZonedDateTime.now().getZone())));
-        clear.setVisibility(due == null ? View.GONE : View.VISIBLE);
+        clear.setVisibility(suggestion || due == null ? View.GONE : View.VISIBLE);
     }
 
     private void chooseDeadline(Button deadline, Button clear) {

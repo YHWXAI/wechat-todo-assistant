@@ -25,7 +25,7 @@
     <string name="update_source">从 GitHub 获取最新发布，无需登录。</string>
     <string name="checking_update">正在检查 GitHub 最新发布…</string>
     <string name="downloading_update">正在下载 %1$s…</string>
-    <string name="group_monitoring">群聊辅助识别</string>
+    <string name="group_monitoring">群聊识别设置</string>
     <string name="clipboard_title">剪贴板识别</string>
     <string name="clipboard_help">复制消息后打开助手，明确的待办会自动保存，不确定的会跳过。</string>
     <string name="permission_status">通知读取 %1$s  ·  到期提醒 %2$s</string>
@@ -56,5 +56,10 @@
         <item name="android:navigationBarColor">#F3F7F5</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <string name="suggestion_title">调整待办建议</string>
+    <style name="SuggestionTheme" parent="AppTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
     </style>
 </resources>

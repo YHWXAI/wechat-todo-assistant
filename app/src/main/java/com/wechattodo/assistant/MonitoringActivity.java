@@ -58,8 +58,7 @@ public final class MonitoringActivity extends Activity {
         LinearLayout page = column();
         page.setPadding(dp(20), 0, dp(20), dp(20));
         scroll.addView(page);
-        add(page, label("添加群名和你在群里的昵称，可以帮助助手判断待办发给谁。"
-                + "所有群聊都会参与识别，群名请与聊天标题一致。",
+        add(page, label("微信群请填写完整群名和本人群昵称。消息需明确 @ 你并交给你办理。仅 @所有人会跳过。其他软件可填写群资料辅助识别。",
                 14, SUBTLE), 6);
         for (App app : App.values()) add(page, appCard(app), 12);
         setContentView(root);
@@ -155,7 +154,12 @@ public final class MonitoringActivity extends Activity {
             Set<String> names = new HashSet<>();
             for (String alias : aliases.getText().toString().split("[,，、;；\\r\\n]")) {
                 String item = MonitoringRules.normalize(alias);
+                if (app == App.WECHAT && item.startsWith("@")) item = item.substring(1).strip();
                 if (!item.isBlank()) names.add(item);
+            }
+            if (app == App.WECHAT && (names.isEmpty() || names.contains("所有人") || names.contains("全体成员"))) {
+                aliases.setError("请填写你在这个微信群里的个人昵称");
+                return;
             }
             settings.save(app, previous, new Conversation(name, true, names, shared.isChecked()));
             updateManage(app, button);

@@ -108,6 +108,7 @@ final class RecipientRules {
     }
 
     List<Decision> evaluateAll(String message, Context context) {
+        message = TaskRules.assignmentText(message, false);
         String text = Normalizer.normalize(message, Normalizer.Form.NFKC).replace('\u200b', ' ').strip();
         if (context == Context.GROUP) text = GROUP_HEADING.matcher(text).replaceFirst("");
         else text = text.replaceFirst("^@我[?？]\\s*(?:语音认错了|语音转写有误)[,，。]\\s*", "");
@@ -373,6 +374,58 @@ final class RecipientRules {
     private Target standaloneName(String name) {
         return !ALL.contains(name) && (knownNames.contains(name) || COMMON_NICKNAME.matcher(name).matches())
                 ? target(name) : null;
+    }
+
+    String personalClause(String message) {
+        String result = null;
+        for (Scope scope : scopes(message)) {
+            if (scope.target() != Target.SELF) continue;
+            // Composite messages with several personal scopes still use the multi-task router.
+            if (result != null) return "";
+            result = scope.text().strip();
+        }
+        return result == null ? "" : result;
+    }
+
+    // Only the configured personal mention opens a scope. A quote, plain name or
+    // broadcast cannot authorize an adjacent assignment to a different member.
+    List<String> mentionedDuties(String message) {
+        if (mine.isEmpty()) return List.of();
+        String text = MonitoringRules.normalize(message);
+        StringBuilder masked = new StringBuilder(text);
+        Matcher quoted = QUOTE.matcher(text);
+        while (quoted.find()) masked.replace(quoted.start(), quoted.end(), " ".repeat(quoted.group().length()));
+        String visible = masked.toString();
+        List<String> duties = new ArrayList<>();
+        for (int at = visible.indexOf('@'); at >= 0; at = visible.indexOf('@', at + 1)) {
+            if (at > 0 && Character.isLetterOrDigit(visible.charAt(at - 1))
+                    && Character.UnicodeScript.of(visible.charAt(at - 1)) != Character.UnicodeScript.HAN) continue;
+            for (String name : knownNames) {
+                int end = at + 1 + name.length();
+                if (ALL.contains(name) || !isOwnName(name) || !visible.startsWith(name, at + 1)
+                        || (end < visible.length() && !boundary(visible, end)
+                            && "。!?;".indexOf(visible.charAt(end)) < 0)) continue;
+                int next = visible.indexOf('@', end);
+                String duty = text.substring(end, next < 0 ? text.length() : next)
+                        .replaceFirst("^[\\s,:、。!?;]+", "").strip();
+                String lead = text.substring(0, at).strip();
+                if (duty.isEmpty() && !lead.contains("@") && !lead.matches(".*(?:发给|转给|交给|告知|抄送)$")) {
+                    duty = lead;
+                } else if (TaskRules.hasSchedule(lead) && TaskRules.stripContext(lead).isEmpty()) {
+                    duty = lead + duty;
+                }
+                if (!duty.isBlank()) duties.add(duty);
+                break;
+            }
+        }
+        return duties;
+    }
+
+    String maskOwnNames(String text) {
+        for (String name : knownNames) {
+            if (!name.isEmpty() && isOwnName(name)) text = text.replace(name, "本人");
+        }
+        return text;
     }
 
     boolean isOwnName(String name) {

@@ -39,9 +39,11 @@ public final class WeChatListener extends NotificationListenerService {
     @Override
     public void onCreate() {
         super.onCreate();
+        Suggestions.prune(this);
         try {
             intent = new NotificationIntent(new NotificationFrameModel(
-                    getResources().openRawResource(R.raw.notification_frames)));
+                    getResources().openRawResource(R.raw.notification_frames)), new AssignmentModel(
+                    getResources().openRawResource(R.raw.assignment_weights)));
         } catch (IOException e) {
             throw new IllegalStateException("Cannot load the bundled notification frame model", e);
         }
@@ -114,7 +116,7 @@ public final class WeChatListener extends NotificationListenerService {
             String sender = line.sender().isEmpty() && !knownGroup ? previewChannel.title() : line.sender();
             var prior = previews.before(posted.getKey(), previewChannel.title(), knownGroup, line, posted.getPostTime());
             String source = knownGroup && !sender.isEmpty() ? previewChannel.title() + " · " + sender : previewChannel.title();
-            changed = capture(app, previewChannel, source, sender, line.body(), posted.getPostTime(), 0, prior, posted.getKey(), true);
+            changed = capture(app, previewChannel, source, sender, line.body(), posted.getPostTime(), 0, prior);
         } else if (summary && !singleContactSummary) {
             if ((app == App.WECHAT || app == App.DINGTALK) && channel.kind() == RecipientRules.Context.PRIVATE) {
                 changed = captureExpandedText(app, channel, extras, posted.getPostTime(), true,
@@ -133,9 +135,7 @@ public final class WeChatListener extends NotificationListenerService {
             for (int i = 0; i < messages.size(); i++) {
                 Message m = messages.get(i);
                 if (isOwnMessage(m, self)) continue;
-                boolean explicitPrevious = i > 0 || !historic.isEmpty();
-                String key = summary ? null : new org.json.JSONArray(List.of(posted.getKey(), thread)).toString();
-                changed |= captureMessage(app, channel, m, posted.getPostTime(), histories.get(i), key, explicitPrevious);
+                changed |= captureMessage(app, channel, m, posted.getPostTime(), histories.get(i));
             }
             if (!summary && channel.kind() == RecipientRules.Context.PRIVATE
                     && allFromContact(messages, channel.title())
@@ -256,7 +256,7 @@ public final class WeChatListener extends NotificationListenerService {
             Person person = message.getSenderPerson();
             String sender = person == null ? "" : MonitoringRules.normalize(text(person.getName(), 120));
             if (sender.isEmpty()) continue;
-            if ((!dingTalkPrivate && !conversation.isEmpty() && !expected.equals(sender))
+            if ((!dingTalkPrivate && (!conversation.isEmpty() || app == App.WECHAT && !title.isEmpty() && !hasGroupFlag) && !expected.equals(sender))
                     || (!firstSender.isEmpty() && !firstSender.equals(sender))) return true;
             firstSender = sender;
         }
@@ -301,7 +301,7 @@ public final class WeChatListener extends NotificationListenerService {
     }
 
     private boolean captureMessage(App app, Channel channel, Message message, long postTime,
-                                   List<NotificationHistory.Turn> prior, String thread, boolean explicitPrevious) {
+                                   List<NotificationHistory.Turn> prior) {
         long timestamp = message.getTimestamp();
         if (isStale(message, postTime)) return false;
         Person person = message.getSenderPerson();
@@ -313,7 +313,7 @@ public final class WeChatListener extends NotificationListenerService {
                 ? sender : channel.title() + " · " + sender;
         String body = stripNotificationCount(app, text(message.getText(), 2000));
         long received = timestamp > 0 && timestamp <= postTime ? timestamp : postTime;
-        return capture(app, channel, source, sender, body, received, timestamp, prior, thread == null ? null : thread + "\n" + personId(person), explicitPrevious);
+        return capture(app, channel, source, sender, body, received, timestamp, prior);
     }
 
     private static boolean isStale(Message message, long postTime) {
@@ -338,39 +338,20 @@ public final class WeChatListener extends NotificationListenerService {
 
     private boolean capture(App app, Channel channel, String source, String sender, String body,
                             long received, long messageTime) {
-        return capture(app, channel, source, sender, body, received, messageTime, List.of(), null, false);
+        return capture(app, channel, source, sender, body, received, messageTime, List.of());
     }
 
     private boolean capture(App app, Channel channel, String source, String sender, String body,
-                            long received, long messageTime, List<NotificationHistory.Turn> prior, String threadKey, boolean explicitPrevious) {
-        String thread = threadKey == null || sender == null || sender.isBlank() || channel.title().isBlank()
-                ? null : new org.json.JSONArray(List.of(app.packageName, threadKey,
-                        channel.kind().name(), channel.title(), sender)).toString();
-        int next = TaskRevision.nextJob(channel, body);
-        if (next >= 0) {
-            String change = body.substring(0, next).strip();
-            if (intent.read(channel, change, prior).outcome() == NotificationIntent.Outcome.SKIP) return false;
-            // Retain the addressing prefix for the separate job in the same message.
-            String addressed = TaskRevision.unaddress(channel, body);
-            String prefix = body.substring(0, body.length() - addressed.length());
-            String job = prefix + body.substring(next);
-            boolean changed = capture(app, channel, source, sender, change, received, messageTime, prior, threadKey, explicitPrevious);
-            return capture(app, channel, source, sender, job, received, messageTime, List.of(), threadKey, false) || changed;
-        }
-        var reading = intent.read(channel, body, prior);
+                            long received, long messageTime, List<NotificationHistory.Turn> prior) {
+        if (app == App.WECHAT && channel.kind() == RecipientRules.Context.PRIVATE
+                && WeChatPreviewHistory.foreignSender(body, channel.title())) return false;
+        boolean attendanceService = (app == App.WECOM || app == App.DINGTALK)
+                && ("打卡".equals(sender) || "考勤打卡".equals(sender) || "考勤".equals(sender));
+        String recognitionBody = attendanceService ? TaskRules.assignmentText(body, true) : body;
         boolean changed = false;
-        TaskRevision.Target revision = TaskRevision.target(channel, body, explicitPrevious ? prior : List.of(), received);
-        if (revision != null) {
-            if (thread == null || reading.outcome() == NotificationIntent.Outcome.SKIP) return false;
-            Long id = TaskStore.get(this).withdraw(thread, revision, received);
-            if (id == null) return false;
-            Reminders.dismiss(this, id);
-            return true;
-        }
-        if (TaskRevision.isChangeCommand(channel, body)) return false;
-        var candidates = NotificationIntent.candidates(channel, body, reading);
+        var candidates = intent.recognize(app, channel, recognitionBody, prior);
         for (var item : candidates) {
-            String original = item.original();
+            String original = !recognitionBody.equals(body) && candidates.size() == 1 ? body : item.original();
             String taskText = item.text();
             if (app == App.WECHAT && channel.kind() == RecipientRules.Context.PRIVATE) {
                 String cleaned = removeLeadingQuestions(taskText, item.match());
@@ -378,18 +359,24 @@ public final class WeChatListener extends NotificationListenerService {
                 taskText = cleaned;
             }
             long reference = item.reference() > 0 ? item.reference() : received;
-            Long due = item.match().dueAt(Instant.ofEpochMilli(reference).atZone(ZoneId.systemDefault()));
-            changed |= save(app, source, sender, original, taskText, due, received, messageTime, thread,
-                    candidates.size() == 1 ? TaskRevision.unaddress(channel, body) : null);
+            var plan = SuggestionPolicy.decide(taskText, item.match(),
+                    Instant.ofEpochMilli(reference).atZone(ZoneId.systemDefault()), System.currentTimeMillis(),
+                    slot -> Suggestions.time(this,slot));
+            if (plan.mode() == SuggestionPolicy.Mode.AUTO) {
+                changed |= save(app, source, sender, original, taskText, plan.due(), received, messageTime);
+            } else if (plan.mode() == SuggestionPolicy.Mode.OFFER) {
+                String label = source.isEmpty() ? app.label : app == App.WECHAT ? source : app.label + " · " + source;
+                Suggestions.offer(this,label,new TaskStore.Origin(app.packageName,sender),original,taskText,body,received,messageTime,plan);
+            }
         }
         return changed;
     }
 
     private boolean save(App app, String source, String sender, String body, String taskText, Long due,
-                         long received, long messageTime, String thread, String revisionBody) {
+                         long received, long messageTime) {
         String label = source.isEmpty() ? app.label : app == App.WECHAT ? source : app.label + " · " + source;
         return TaskStore.get(this).add(label, body, taskText, due, messageTime,
-                new TaskStore.Origin(app.packageName, sender), received, thread, revisionBody) != null;
+                new TaskStore.Origin(app.packageName, sender), received) != null;
     }
 
     static String text(CharSequence value, int limit) {
