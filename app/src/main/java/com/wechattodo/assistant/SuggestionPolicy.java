@@ -11,8 +11,10 @@ final class SuggestionPolicy {
     static final Plan SKIP = new Plan(Mode.SKIP, 0, "");
     enum Slot {
         EARLY("早上",7), MORNING("上午",9), NOON("中午",12), AFTERNOON("下午",15),
-        HOME("下班或回家前",18), NIGHT("晚上",19), DAY("只说日期",9),
+        HOME("下班",18), NIGHT("晚上",19), DAY("只说日期",9),
         WEEKEND("周末",9), WEEK("下周",9), PREP("提前一天准备",17);
+        // Hidden contexts still have independent defaults and learning histories.
+        static final java.util.List<Slot> COMMON = java.util.List.of(EARLY, NOON, AFTERNOON, HOME, NIGHT);
         final String label;
         final int hour;
         Slot(String label,int hour){this.label=label;this.hour=hour;}

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">微信待办助手</string>
+    <string name="app_name">刺猬待办</string>
     <string name="settings_title">设置</string>
     <string name="nav_home">首页</string>
     <string name="nav_daily">日常</string>
@@ -27,17 +27,15 @@
     <string name="downloading_update">正在下载 %1$s…</string>
     <string name="group_monitoring">群聊识别设置</string>
     <string name="clipboard_title">剪贴板识别</string>
-    <string name="clipboard_help">复制消息后打开助手，明确的待办会自动保存，不确定的会跳过。</string>
-    <string name="permission_status">通知读取 %1$s  ·  到期提醒 %2$s</string>
-    <string name="enable_reminder">开启到期提醒</string>
-    <string name="reminder_sound_settings">设置提醒铃声</string>
-    <string name="enable_exact_reminder">允许准时提醒</string>
+    <string name="clipboard_help">开启后，复制文字再打开助手，可选择保存为笔记或添加为待办。关闭后，助手不会读取剪贴板。</string>
     <string name="enabled">已开启</string>
     <string name="disabled">未开启</string>
     <string name="task_count">%1$d 项未完成</string>
     <string name="task_sort_label">待办排序</string>
     <string name="task_sort_added">添加时间</string>
     <string name="task_sort_deadline">截止时间</string>
+    <string name="parcel_title">快递待取</string>
+    <string name="repeat_title">固定提醒</string>
     <string name="daily_tasks">日常待办</string>
     <string name="work_tasks">工作待办</string>
     <string name="empty_tasks">暂无待办</string>
@@ -49,11 +47,13 @@
     <dimen name="dialog_corner_radius">24dp</dimen>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:dialogCornerRadius">@dimen/dialog_corner_radius</item>
+        <item name="android:colorBackgroundFloating">#F0F3EF</item>
+        <item name="android:textColorPrimary">#4A4D50</item>
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#116654</item>
-        <item name="android:windowBackground">#F3F7F5</item>
-        <item name="android:statusBarColor">#F3F7F5</item>
-        <item name="android:navigationBarColor">#F3F7F5</item>
+        <item name="android:colorAccent">#596727</item>
+        <item name="android:windowBackground">#EDF0ED</item>
+        <item name="android:statusBarColor">#EDF0ED</item>
+        <item name="android:navigationBarColor">#EDF0ED</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
@@ -62,4 +62,6 @@
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
     </style>
+    <string name="notes">笔记</string>
+    <string name="timer">倒计时</string>
 </resources>

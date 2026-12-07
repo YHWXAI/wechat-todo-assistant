@@ -1,0 +1,367 @@
+package com.wechattodo.assistant;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.Typeface;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.function.Consumer;
+import static com.wechattodo.assistant.BottomNavigation.Tab;
+import static com.wechattodo.assistant.ThemeUi.*;
+
+public final class PlanActivity extends Activity {
+    static void open(Activity a,String mode,String id){
+        a.startActivityForResult(new Intent(a,PlanActivity.class).putExtra("mode",mode).putExtra("id",id),710);
+    }
+    static final class State {
+        String mode,id,name="";
+        int kind,mask=31,month=1,day=1,annualDay=1,h=8,m;
+        LocalDate start=LocalDate.now(),end;
+        long seconds=1500,target;
+        boolean loaded;
+    }
+    State s;
+    LinearLayout root,page;
+    BottomNavigation nav;
+    EditText name;
+    final Handler handler=new Handler(Looper.getMainLooper());
+    final List<Runnable> ticks=new ArrayList<>();
+
+    boolean active;
+    final BroadcastReceiver changed=new BroadcastReceiver(){public void onReceive(Context c,Intent i){
+        if(s.mode.equals("timer"))render();else checkAlerts();
+    }};
+    int dp(int n){return ThemeUi.dp(this,n);}
+    LinearLayout box(boolean row){
+        LinearLayout v=new LinearLayout(this);v.setOrientation(row?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        v.setGravity(row?Gravity.CENTER_VERTICAL:Gravity.START);v.setClipChildren(false);v.setClipToPadding(false);return v;
+    }
+    TextView text(String str,int size,boolean bold){
+        TextView t=new TextView(this);t.setText(str);t.setTextSize(size);t.setTextColor(INK);
+        if(bold)t.setTypeface(Typeface.DEFAULT_BOLD);return t;
+    }
+    TextView center(String str,int size,boolean bold){TextView t=text(str,size,bold);t.setGravity(Gravity.CENTER);return t;}
+    TextView button(String str,boolean primary,Runnable r){
+        TextView t=center(str,16,true);ThemeUi.button(t,primary);t.setOnClickListener(v->r.run());return t;
+    }
+    void add(LinearLayout p,View v,int gap){
+        var lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(gap);p.addView(v,lp);
+    }
+    void flex(LinearLayout p,View v){p.addView(v,new LinearLayout.LayoutParams(0,-2,1));}
+    LinearLayout card(){
+        LinearLayout v=box(false);v.setBackground(new SoftSurface(v,21,false));v.setPadding(dp(17),dp(11),dp(17),dp(11));add(page,v,17);return v;
+    }
+    void row(LinearLayout p,String label,String value,Runnable r){
+        LinearLayout v=box(true);v.setMinimumHeight(dp(48));flex(v,text(label,16,false));
+        TextView t=text(value+"   ›",15,false);t.setTextColor(GREEN);v.addView(t);v.setOnClickListener(x->r.run());add(p,v,0);
+    }
+    void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
+    void route(String route){setResult(RESULT_OK,new Intent().putExtra("route",route));finish();}
+    void create(Tab tab){
+        if(tab==Tab.TIMER){s=new State();s.mode="newTimer";render();}
+        else route("new:"+tab.name());
+    }
+    void load(Intent i){s=new State();s.mode=i.getStringExtra("mode");s.id=i.getStringExtra("id");}
+    public Object onRetainNonConfigurationInstance(){capture();return s;}
+    protected void onNewIntent(Intent i){super.onNewIntent(i);load(i);render();}
+    protected void onCreate(Bundle b){
+        super.onCreate(b);s=(State)getLastNonConfigurationInstance();if(s==null)load(getIntent());
+        Reminders.channels(this);
+        root=box(false);root.setBackgroundColor(SoftSurface.BG);
+        getWindow().setDecorFitsSystemWindows(false);
+        root.setOnApplyWindowInsetsListener((v,in)->{
+            var bars=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+            v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return in;
+        });
+        nav=new BottomNavigation(this,t->{if(t==Tab.TIMER)timers(null);else route(t.name());},()->create(Tab.TIMER));
+        nav.longAdd(()->nav.choose(this::create));
+        setContentView(root);getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0,this::back);render();
+    }
+    void back(){
+        if(s.mode.equals("timer")&&s.id!=null||s.mode.equals("newTimer")&&!Timers.list(this).isEmpty())timers(null);
+        else finish();
+    }
+    protected void onStart(){super.onStart();active=true;registerReceiver(changed,new IntentFilter(TaskStore.CHANGED),RECEIVER_NOT_EXPORTED);
+        if(s.mode.equals("timer"))render();else{checkAlerts();tick();}}
+    protected void onStop(){active=false;handler.removeCallbacksAndMessages(null);unregisterReceiver(changed);super.onStop();}
+    void tick(){
+        handler.removeCallbacksAndMessages(null);if(!active||ticks.isEmpty())return;
+        for(Runnable r:ticks)r.run();handler.postDelayed(this::tick,1000);
+    }
+    void capture(){if(name!=null)s.name=name.getText().toString();}
+    void render(){
+        name=null;ticks.clear();root.removeAllViews();
+        boolean repeat=s.mode.equals("repeat"),edit=repeat||s.mode.equals("newTimer");
+        PageHeader head=new PageHeader(this);head.setPadding(dp(20),dp(10),dp(20),dp(6));
+        if(edit||s.id!=null)ThemeUi.addBack(head,"返回",this::back);
+        TextView title=text(repeat?(s.id==null?"新建固定提醒":"编辑固定提醒"):"倒计时",23,true);
+        if(!repeat)PageHeader.icon(title,R.drawable.nav_timer);head.title(title);root.addView(head,-1,-2);
+        ScrollView scroll=new ScrollView(this);scroll.setClipToPadding(false);
+        // Keep scrolling fields inside the viewport when the keyboard lifts the footer.
+        scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->
+            v.setClipBounds(new android.graphics.Rect(0,0,r-l,b-t)));
+        page=box(false);page.setPadding(dp(20),dp(8),dp(20),dp(24));scroll.addView(page);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        nav.select(repeat?Tab.REPEAT:Tab.TIMER);nav.enabled(!edit);
+        if(repeat)repeatForm();else if(edit)timerForm();else timerList();
+        if(nav.getParent()==null)root.addView(nav,-1,nav.heightWithInset(0));tick();checkAlerts();
+    }
+    void input(String hint){
+        name=new EditText(this);field(name);name.setSingleLine();name.setHint(hint);name.setText(s.name);add(page,name,4);
+    }
+    void date(LocalDate initial,LocalDate min,Consumer<LocalDate> pick){
+        LocalDate d=initial.isBefore(min)?min:initial;
+        DatePickerDialog dialog=new DatePickerDialog(this,(v,y,m,day)->pick.accept(LocalDate.of(y,m+1,day)),d.getYear(),d.getMonthValue()-1,d.getDayOfMonth());
+        dialog.getDatePicker().setMinDate(min.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli());dialog.show();
+    }
+    NumberPicker wheel(int max,int value,String desc,Consumer<Integer> set){
+        NumberPicker w=new NumberPicker(this);w.setMinValue(0);w.setMaxValue(max);
+        if(max<100)w.setFormatter(n->String.format(Locale.ROOT,"%02d",n));
+        w.setValue(value);w.setWrapSelectorWheel(max<100);w.setSelectionDividerHeight(0);w.setTextColor(INK);
+        w.setTextSize(dp(max>100?24:29));w.setContentDescription(desc);
+        if(max<100)w.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        w.setOnValueChangedListener((v,a,b)->set.accept(b));return w;
+    }
+    LinearLayout well(){
+        LinearLayout v=box(true);v.setGravity(Gravity.CENTER);v.setBackground(new SoftSurface(v,19,true));v.setPadding(dp(7),dp(6),dp(7),dp(6));add(page,v,14);return v;
+    }
+    String stamp(long at){return Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm"));}
+    String day(LocalDate d){return d.equals(LocalDate.now())?"今天":d.format(DateTimeFormatter.ofPattern("yyyy年M月d日"));}
+    RepeatRule rule(){return new RepeatRule(s.kind,s.mask,s.month,s.kind==3?s.annualDay:s.day,s.start,s.end);}
+    long next(){return rule().next(System.currentTimeMillis(),ZoneId.systemDefault(),LocalTime.of(s.h,s.m));}
+    void repeatForm(){
+        Utilities.Item old=Utilities.list(this,true).stream().filter(i->i.id().equals(s.id)).findFirst().orElse(null);
+        if(!s.loaded){
+            if(old!=null){
+                RepeatRule r=old.rule();s.name=old.title();s.kind=r.kind();s.mask=r.mask();s.month=r.month();s.day=r.day();s.annualDay=Math.max(1,r.day());
+                s.start=r.start().getYear()==1970?LocalDate.now():r.start();s.end=r.end();
+                LocalTime time=LocalTime.parse(old.detail());s.h=time.getHour();s.m=time.getMinute();
+            }else{s.month=s.start.getMonthValue();s.day=s.annualDay=s.start.getDayOfMonth();}
+            s.loaded=true;
+        }
+        input("输入提醒事项");
+        TextView preview=center("",14,false);Runnable refresh=()->{long n=next();preview.setText(n==0?"所选范围内没有提醒时间":"下次提醒　"+stamp(n));};
+        LinearLayout clock=well();clock.addView(wheel(23,s.h,"时",v->{s.h=v;refresh.run();}),dp(100),dp(145));
+        clock.addView(center(":",31,true));clock.addView(wheel(59,s.m,"分",v->{s.m=v;refresh.run();}),dp(100),dp(145));
+        LinearLayout freq=card();freq.addView(text("重复",16,true));LinearLayout seg=box(true);seg.setBackground(new SoftSurface(seg,16,true));seg.setPadding(dp(5),dp(5),dp(5),dp(5));add(freq,seg,7);
+        for(int i=0;i<4;i++){int k=i;TextView t=center(new String[]{"每日","每周","每月","每年"}[i],15,k==s.kind);
+            ThemeUi.buttonSize(t,15);t.setMinHeight(dp(40));if(k==s.kind)selected(t);
+            t.setOnClickListener(v->{capture();s.kind=k;render();});flex(seg,t);}
+        if(s.kind==1){
+            LinearLayout days=box(true);add(freq,days,8);
+            for(int i=0;i<7;i++){int bit=1<<i;TextView t=center("一二三四五六日".substring(i,i+1),16,false);
+                if(i>0)days.addView(new Space(this),dp(5),1);
+                ThemeUi.buttonSize(t,15);t.setMinHeight(dp(40));if((s.mask&bit)!=0)selected(t);
+                t.setOnClickListener(v->{capture();s.mask^=bit;render();});flex(days,t);}
+        }
+        if(s.kind==2)row(freq,"每月日期",s.day==0?"最后一天":s.day+" 日",this::monthDay);
+        if(s.kind==3)row(freq,"每年日期",s.month+" 月 "+s.annualDay+" 日",this::annual);
+        LinearLayout dates=card();
+        row(dates,"开始日期",day(s.start),()->date(s.start,LocalDate.now(),d->{capture();s.start=d;render();}));
+        row(dates,"结束日期",s.end==null?"长期有效":day(s.end),()->new ThemeUi.Builder(this).setTitle("结束日期")
+            .setItems(new String[]{"长期有效","指定日期"},(d,i)->{capture();if(i==0){s.end=null;render();}
+            else date(s.end==null?s.start:s.end,s.start.isAfter(LocalDate.now())?s.start:LocalDate.now(),v->{s.end=v;render();});}).show());
+        refresh.run();add(page,preview,16);
+        if(old!=null){TextView remove=button("删除固定提醒",false,()->new ThemeUi.Builder(this).setTitle("删除固定提醒？").setNegativeButton("取消",null)
+            .setPositiveButton("删除",(d,i)->{Utilities.remove(this,old);saved();}).show());remove.setTextColor(RED);add(page,remove,16);}
+        TextView done=button("完成",true,()->{
+            capture();if(s.name.isBlank()){name.setError("请输入提醒事项");return;}
+            long at=next();if(at==0){toast("请检查重复日期和起止日期");return;}
+            boolean enabled=old==null||old.enabled();
+            Utilities.put(this,new Utilities.Item(old==null?"r"+UUID.randomUUID():old.id(),s.name.strip(),LocalTime.of(s.h,s.m).toString(),
+                s.kind==1?s.mask:127,enabled,enabled?at:0,rule().encode()));saved();
+        });
+        var lp=new LinearLayout.LayoutParams(dp(132),dp(48));lp.gravity=Gravity.CENTER_HORIZONTAL;lp.bottomMargin=dp(10);root.addView(done,lp);
+    }
+    void saved(){Reminders.scheduleNext(this);TaskStore.signalChange(this);route("REPEAT");}
+    void selected(TextView t){
+        t.setSelected(true);var bg=new android.graphics.drawable.GradientDrawable();bg.setCornerRadius(dp(14));bg.setColor(OLIVE);t.setBackground(bg);t.setTextColor(0xff303923);
+    }
+    void monthDay(){
+        GridLayout grid=new GridLayout(this);grid.setColumnCount(7);int[] choice={s.day};
+        for(int i=1;i<=32;i++){
+            int n=i%32;TextView v=center(n==0?"每月最后一天":""+n,15,false);
+            var lp=new GridLayout.LayoutParams();lp.columnSpec=GridLayout.spec(GridLayout.UNDEFINED,n==0?7:1,1f);lp.width=0;lp.height=dp(43);
+            if(n==s.day)selected(v);grid.addView(v,lp);
+            v.setOnClickListener(x->{choice[0]=n;for(int j=0;j<grid.getChildCount();j++){TextView q=(TextView)grid.getChildAt(j);q.setSelected(false);q.setBackground(null);q.setTextColor(INK);}selected(v);});
+        }
+        LinearLayout panel=box(false);panel.setPadding(dp(14),0,dp(14),0);add(panel,grid,0);add(panel,center("当月没有所选日期时，在月末提醒",13,false),8);
+        new ThemeUi.Builder(this).setTitle("每月日期").setView(panel).setNegativeButton("取消",null)
+            .setPositiveButton("确定",(d,i)->{capture();s.day=choice[0];render();}).show();
+    }
+    void annual(){
+        LinearLayout p=box(true);p.setGravity(Gravity.CENTER);
+        NumberPicker month=new NumberPicker(this),day=new NumberPicker(this);
+        month.setMinValue(1);month.setMaxValue(12);month.setValue(s.month);month.setFormatter(n->n+" 月");
+        day.setMinValue(1);day.setMaxValue(Month.of(s.month).length(true));day.setValue(s.annualDay);day.setFormatter(n->n+" 日");
+        month.setOnValueChangedListener((v,a,b)->day.setMaxValue(Month.of(b).length(true)));
+        for(NumberPicker w:new NumberPicker[]{month,day}){w.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);w.setTextSize(dp(25));p.addView(w,dp(120),dp(158));}
+        new ThemeUi.Builder(this).setTitle("每年日期").setView(p).setNegativeButton("取消",null)
+            .setPositiveButton("确定",(d,i)->{capture();s.month=month.getValue();s.annualDay=day.getValue();render();}).show();
+    }
+    void timers(String id){s=new State();s.mode="timer";s.id=id;render();}
+    String clock(long ms){
+        long sec=(ms+999)/1000,h=sec/3600%24;
+        return String.format(Locale.ROOT,h==0&&sec<86400?"%2$02d:%3$02d":"%1$02d:%2$02d:%3$02d",h,sec/60%60,sec%60);
+    }
+    String duration(long ms){long days=ms/86400000;return (days==0?"":days+" 天 ")+clock(ms);}
+    void timerForm(){
+        input("计时名称（选填）");
+        if(s.target>0)s.seconds=Math.max(0,(s.target-System.currentTimeMillis()+999)/1000);
+        LinearLayout wheels=well();
+        TextView end=text("",15,false);end.setTextColor(GREEN);end.setGravity(Gravity.CENTER);end.setMinHeight(dp(48));
+        int[] presets={1,5,10,15,25,30};
+        TextView[] shortcuts=new TextView[presets.length];
+        Runnable update=()->{
+            end.setText("结束时间　　 "+stamp(s.target>0?s.target:System.currentTimeMillis()+s.seconds*1000)+"  ›");
+            for(int i=0;i<presets.length;i++){
+                TextView key=shortcuts[i];
+                boolean on=s.target==0&&s.seconds==60L*presets[i];
+                if(key.getBackground()!=null&&key.isSelected()==on)continue;
+                key.setSelected(on);
+                ThemeUi.button(key,on,12,43);
+                key.setPadding(0,0,0,0);
+            }
+        };
+        long[] scales={86400,3600,60,1};int[] limits={9999,23,59,59};
+        for(int j=0;j<4;j++){
+            int i=j;String label="天时分秒".substring(i,i+1);
+            LinearLayout col=box(false);add(col,center(label,14,false),0);
+            NumberPicker w=wheel(limits[i],(int)(s.seconds/scales[i]%(limits[i]+1)),label,v->{
+                long previous=s.seconds/scales[i]%(limits[i]+1);s.seconds+=(v-previous)*scales[i];s.target=0;update.run();
+            });
+            col.addView(w,-1,dp(144));flex(wheels,col);
+        }
+        add(page,end,3);
+        end.setOnClickListener(v->{capture();chooseTarget(s.target>0?s.target:System.currentTimeMillis()+s.seconds*1000,t->{s.target=t;render();});});
+        add(page,text("快捷时间 · 分钟",15,true),10);LinearLayout quick=box(true);add(page,quick,10);
+        for(int i=0;i<presets.length;i++){
+            int m=presets[i];
+            TextView b=shortcuts[i]=center(""+m,16,true);
+            b.setOnClickListener(v->{capture();s.target=0;s.seconds=m*60L;render();});if(m!=1)quick.addView(new Space(this),dp(8),1);flex(quick,b);
+        }
+        update.run();
+        add(page,button("开始计时",true,()->{
+            root.clearFocus();capture();long left=s.target>0?s.target-System.currentTimeMillis():s.seconds*1000;
+            if(left<=0){toast("请选择未来的结束时间或输入计时时长");return;}
+            Timers.Timer t=Timers.start(this,UUID.randomUUID().toString(),s.name.isBlank()?"倒计时":s.name.strip(),left,left,s.target>0);
+            Timers.put(this,t);Timers.remember(this,t);Timers.schedule(this,t);timers(t.id());
+        }),24);
+        SharedPreferences recent=getSharedPreferences("recentTimers",0);LinearLayout entries=null;
+        for(int i=0;i<3;i++)try{
+            String raw=recent.getString(""+i,null);if(raw==null)continue;
+            var a=new org.json.JSONArray(raw);String label=a.getString(0);long ms=a.getLong(1);
+            if(entries==null){add(page,text("最近使用",16,true),24);entries=card();}
+            row(entries,label,duration(ms),()->{s.name=label;s.seconds=(ms+999)/1000;s.target=0;render();});
+        }catch(org.json.JSONException ignored){}
+    }
+    void chooseTarget(long at,Consumer<Long> callback){
+        var now=ZonedDateTime.now();var initial=Instant.ofEpochMilli(at).atZone(now.getZone());
+        new DeadlinePickerDialog(this,initial.isBefore(now)?now.plusMinutes(1):initial,now.toLocalDate())
+            .show(t->{if(t<=System.currentTimeMillis()||t-System.currentTimeMillis()>=864000000000L)toast("请选择未来 9999 天内的时间");else callback.accept(t);},"结束时间");
+    }
+    void toggle(Timers.Timer t){
+        if(t.ringing()||t.left(this)==0)return;
+        if(t.fixed()){
+            chooseTarget(t.wall(),at->{long left=at-System.currentTimeMillis();Timers.Timer n=Timers.start(this,t.id(),t.name(),left,left,true);Timers.put(this,n);Timers.schedule(this,n);render();});return;
+        }
+        Timers.Timer n=t.pause(this);Timers.put(this,n);Timers.schedule(this,n);render();
+    }
+    void timerList(){
+        var list=Timers.list(this);
+        if(list.isEmpty()){s=new State();s.mode="newTimer";render();return;}
+        Timers.Timer focus=Timers.get(this,s.id);
+        if(focus!=null){
+            boolean target=focus.fixed()&&!focus.ringing();
+            if(!target){
+                add(page,center(focus.name(),21,true),12);
+                add(page,center(focus.ringing()?"已结束":focus.paused()>0?"已暂停":"计时中",14,false),4);
+            }
+            TimerDial dial=new TimerDial(this);FrameLayout holder=new FrameLayout(this);holder.setClipChildren(false);
+            int width=Math.min(dp(284),getResources().getDisplayMetrics().widthPixels-dp(60));
+            holder.addView(dial,new FrameLayout.LayoutParams(width,width,Gravity.CENTER));
+            LinearLayout face=box(false);face.setGravity(Gravity.CENTER);
+            String caption=target?(focus.name().equals("倒计时")?"剩余时间":"距离"+focus.name()+"还有"):"共 "+duration(focus.total());
+            TextView top=center(caption,15,false),digits=center("",50,true),bottom=center("",23,false);
+            top.setSingleLine();top.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            top.setTextColor(0xff68756e);bottom.setTextColor(0xff68756e);
+            ThemeUi.buttonSize(top,15);ThemeUi.buttonSize(bottom,23);
+            digits.setSingleLine();digits.setIncludeFontPadding(false);
+            digits.setAutoSizeTextTypeUniformWithConfiguration(18,62,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
+            add(face,top,0);face.addView(digits,-1,dp(76));add(face,bottom,0);
+            holder.addView(face,new FrameLayout.LayoutParams((int)(width*.64),-2,Gravity.CENTER));add(page,holder,target?10:25);
+            if(target)add(page,center("目标时间",13,false),24);
+            TextView goal=center(target?stamp(focus.wall()):"",target?20:16,true);
+            if(target)ThemeUi.buttonSize(goal,20);
+            if(!target)goal.setText("结束时间  "+stamp(focus.wall()));
+            if(target||(!focus.ringing()&&focus.paused()==0))add(page,goal,target?5:20);
+            ticks.add(()->{long left=focus.left(this);long days=left/86400000;dial.progress(left/(float)focus.total());
+                String number=days>0?days+" 天":clock(left);
+                if(!number.contentEquals(digits.getText())){
+                    android.text.SpannableString value=new android.text.SpannableString(number);
+                    if(days>0)value.setSpan(new android.text.style.RelativeSizeSpan(.36f),number.length()-2,number.length(),0);
+                    digits.setText(value);
+                }
+                bottom.setVisibility(days>0?View.VISIBLE:View.GONE);
+                if(days>0)bottom.setText(String.format(Locale.ROOT,"%02d:%02d:%02d",left/3600000%24,left/60000%60,left/1000%60));
+            });
+            LinearLayout actions=box(true);add(page,actions,22);
+            flex(actions,button(focus.ringing()?"停止":"取消计时",false,()->{Timers.finish(this,focus.id(),false);timers(null);}));
+            actions.addView(new Space(this),dp(15),1);
+            TextView primary=button(focus.ringing()?"再来一次":focus.fixed()?"调整日期":focus.paused()>0?"继续":"暂停",true,()->{
+                if(focus.ringing()){Timers.finish(this,focus.id(),true);render();}else toggle(focus);
+            });
+            if(!focus.ringing())ThemeUi.buttonIcon(primary,focus.fixed()?R.drawable.ic_nav_daily:
+                    focus.paused()>0?R.drawable.timer_play:R.drawable.timer_pause);
+            flex(actions,primary);
+        }
+        int section=-1;
+        LinearLayout other=null;
+        for(Timers.Timer t:list){
+            if(t.equals(focus))continue;
+            if(focus!=null){
+                if(other==null){
+                    add(page,text("其他计时",15,true),34);
+                    other=card();
+                }
+
+                LinearLayout line=box(true);
+                line.setMinimumHeight(dp(44));
+                TextView title=text(t.name(),15,false);
+                title.setSingleLine();title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                title.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_clock,0,0,0);
+                title.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(INK));
+                title.setCompoundDrawablePadding(dp(9));
+                flex(line,title);
+                TextView value=text("",15,false);value.setTextColor(GREEN);line.addView(value);
+                line.setOnClickListener(v->timers(t.id()));add(other,line,0);
+                ticks.add(()->value.setText((t.paused()>0?"已暂停  ":"")+duration(t.left(this))+"   ›"));
+                continue;
+            }
+            int group=t.paused()>0?1:0;
+            if(group!=section){section=group;add(page,text(group==0?"计时":"已暂停",16,true),18);}
+            LinearLayout card=card();card.setOnClickListener(v->timers(t.id()));
+            LinearLayout line=box(true);flex(line,text(t.name(),18,true));
+            TextView control=button(t.ringing()?"停止":t.fixed()?"调整日期":t.paused()>0?"继续":"暂停",false,()->{
+                if(t.ringing())Timers.finish(this,t.id(),false);else toggle(t);
+            });
+            if(!t.ringing())ThemeUi.buttonIcon(control,t.fixed()?R.drawable.ic_nav_daily:t.paused()>0?R.drawable.timer_play:R.drawable.timer_pause);
+            line.addView(control);add(card,line,0);
+            TextView time=text("",30,true);add(card,time,5);
+            TextView hint=text("",14,false);add(card,hint,4);
+            ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(1000);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(OLIVE));add(card,bar,8);
+            ticks.add(()->{long left=t.left(this);time.setText(duration(left));bar.setProgress((int)(1000d*left/t.total()));
+                hint.setText(t.ringing()?"已结束":t.paused()>0?"已暂停":"预计 "+stamp(System.currentTimeMillis()+left)+" 结束");});
+        }
+        if(other!=null){
+            TextView all=center("查看全部计时",15,true);all.setTextColor(GREEN);all.setMinHeight(dp(48));
+            all.setOnClickListener(v->timers(null));add(page,all,8);
+        }
+    }
+    void checkAlerts(){if(active)Timers.alert(this);}
+}

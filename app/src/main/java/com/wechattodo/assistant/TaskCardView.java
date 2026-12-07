@@ -31,16 +31,11 @@ import java.util.regex.Pattern;
 final class TaskCardView extends FrameLayout {
     enum Mode { COLLAPSED, EXPANDED }
 
-    private static final int INK = 0xFF19372B;
-    private static final int MUTED = 0xFF4A5940;
-    private static final int OVERDUE = 0xFF913E28;
-    private static final int ACTIVE = 0xFF225138;
+    private static final int INK = SoftSurface.INK;
+    private static final int MUTED = 0xff69736e;
+    private static final int OVERDUE = ThemeUi.RED;
+    private static final int ACTIVE = ThemeUi.GREEN;
     private static final Pattern COUNTDOWN_NUMBERS = Pattern.compile("[0-9]+");
-    private static final int[] CARD_COLORS = {
-            0xFFF4E6D4, 0xFFDDEBE8, 0xFFEAE3F3, 0xFFF3EED3,
-            0xFFDDE9F5, 0xFFF3E2E8, 0xFFE5EDD9, 0xFFEAE2DB,
-            0xFFDCECF1, 0xFFF3DFDC, 0xFFE2E7F0, 0xFFEFEBE0
-    };
     private final TaskStore.Task task;
     private final LinearLayout content;
     private final LinearLayout swipeActions;
@@ -57,6 +52,8 @@ final class TaskCardView extends FrameLayout {
     private final TextView expandedCountdown;
     private final LinearLayout actions;
     private Mode mode;
+    private boolean clockOnly;
+    private final TextView sender;
     private boolean swipeOpen;
     private boolean trackingSwipe;
     private boolean swiping;
@@ -72,17 +69,18 @@ final class TaskCardView extends FrameLayout {
         this.onSwipeStarted = onSwipeStarted;
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         swipeWidth = dp(180);
-        // Use the stored ID so the color stays with the task when its position changes.
-        int color = CARD_COLORS[Math.floorMod(task.id() - 1, CARD_COLORS.length)];
-        setBackground(rounded(color, 22));
+        int color = SoftSurface.BG;
+        setElevation(0);
+        setOutlineSpotShadowColor(0xff84948b);
+        setBackground(rounded(color, 0));
         setClipToOutline(true);
         setFocusable(true);
 
         swipeActions = new LinearLayout(context);
         swipeActions.setLayoutDirection(LAYOUT_DIRECTION_LTR);
-        addSwipeAction(R.string.task_card_complete, complete, 0xFF3F8063, !task.done());
-        addSwipeAction(R.string.task_card_postpone, postpone, 0xFF996C25, !task.done());
-        addSwipeAction(R.string.task_card_delete, delete, 0xFFC2524B, true);
+        addSwipeAction(R.string.task_card_complete, complete, 0xff448cca, !task.done());
+        addSwipeAction(R.string.task_card_postpone, postpone, 0xffd99530, !task.done());
+        addSwipeAction(R.string.task_card_delete, delete, 0xffe56661, true);
         swipeActions.setVisibility(INVISIBLE);
         swipeActions.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         addView(swipeActions, new FrameLayout.LayoutParams(swipeWidth, LayoutParams.MATCH_PARENT, Gravity.RIGHT));
@@ -97,15 +95,17 @@ final class TaskCardView extends FrameLayout {
         header.setLayoutDirection(LAYOUT_DIRECTION_LTR);
         content.addView(header, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         iconTile = new FrameLayout(context);
-        iconTile.setBackground(rounded(0x88FFFFFF, 12));
+        header.setClipChildren(false);
+        content.setClipChildren(false);
+        content.setClipToPadding(false);
+        iconTile.setBackground(new SoftSurface(iconTile,11,false));
         iconTile.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         if (applicationIcon != null || source.app() == null) {
             ImageView icon = new ImageView(context);
             if (applicationIcon != null) {
                 icon.setImageDrawable(applicationIcon);
             } else {
-                icon.setImageResource(R.drawable.ic_nav_add);
-                icon.setImageTintList(ColorStateList.valueOf(ACTIVE));
+                icon.setImageResource(TaskStore.CLIPBOARD_SOURCE.equals(task.source()) ? R.mipmap.ic_launcher : R.drawable.manual_source);
             }
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             FrameLayout.LayoutParams iconParams = new FrameLayout.LayoutParams(
@@ -125,16 +125,16 @@ final class TaskCardView extends FrameLayout {
         copyParams.setMarginStart(dp(10));
         copyParams.setMarginEnd(dp(8));
         header.addView(copy, copyParams);
-        TextView sender = text(source.title(), 16, INK, true);
+        sender = text(source.title(), 12, MUTED, false);
         sender.setSingleLine(true);
         sender.setEllipsize(TextUtils.TruncateAt.END);
         sender.setTextAlignment(TEXT_ALIGNMENT_VIEW_START);
-        copy.addView(sender);
-        preview = text(task.body(), 13, MUTED, false);
-        preview.setMaxLines(1);
+        preview = text(task.display(), 16, INK, true);
+        preview.setMaxLines(2);
         preview.setEllipsize(TextUtils.TruncateAt.END);
         preview.setTextAlignment(TEXT_ALIGNMENT_VIEW_START);
         copy.addView(preview);
+        copy.addView(sender);
 
         LinearLayout times = column();
         times.setGravity(Gravity.END);
@@ -151,7 +151,14 @@ final class TaskCardView extends FrameLayout {
         countdown.setEllipsize(TextUtils.TruncateAt.END);
         countdown.setMaxWidth(dp(128));
         addBelow(times, countdown, 2);
-        body = text(task.body(), 22, INK, false);
+        CharSequence expandedText=task.body();
+        if(task.title()!=null&&!task.title().isBlank()&&!task.body().equals(task.title())){
+            android.text.SpannableString full=new android.text.SpannableString(task.title()+"\n"+task.body());
+            full.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),0,task.title().length(),0);
+            expandedText=full;
+        }
+        body = text(task.body(), 17, INK, false);
+        body.setText(expandedText);
         if (task.done()) {
             preview.setPaintFlags(preview.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
             body.setPaintFlags(body.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
@@ -172,6 +179,7 @@ final class TaskCardView extends FrameLayout {
         content.addView(schedule, scheduleParams);
 
         actions = new LinearLayout(context);
+        actions.setClipChildren(false);
         addCardAction(R.string.task_card_delete, delete, OVERDUE, true, 0);
         addCardAction(R.string.task_card_postpone, postpone, ACTIVE, !task.done(), 8);
         addCardAction(R.string.task_card_complete, complete, ACTIVE, !task.done(), 8);
@@ -185,14 +193,18 @@ final class TaskCardView extends FrameLayout {
         if (this.mode == mode) return;
         this.mode = mode;
         boolean expanded = mode == Mode.EXPANDED;
-        int horizontal = dp(expanded ? 18 : 12);
-        int vertical = dp(expanded ? 16 : 8);
+        int horizontal = dp(expanded ? 18 : 15);
+        int vertical = dp(expanded ? 16 : 13);
         content.setPadding(horizontal, vertical, horizontal, vertical);
-        content.setMinimumHeight(dp(expanded ? 152 : 79));
+        content.setMinimumHeight(dp(expanded ? 152 : 75));
         setSelected(expanded);
         content.setGravity(expanded ? Gravity.TOP : Gravity.CENTER_VERTICAL);
         var iconParams = iconTile.getLayoutParams();
-        iconParams.width = iconParams.height = dp(expanded ? 42 : 30);
+        iconParams.width = iconParams.height = dp(expanded ? 40 : 32);
+        sender.setTextSize(expanded?16:12);
+        sender.setTypeface(expanded?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
+        sender.setTextColor(expanded?INK:MUTED);
+        sender.setPadding(0,expanded?0:dp(4),0,0);
         iconTile.setLayoutParams(iconParams);
         preview.setVisibility(expanded ? GONE : VISIBLE);
         body.setVisibility(expanded ? VISIBLE : GONE);
@@ -292,11 +304,19 @@ final class TaskCardView extends FrameLayout {
         swipeActions.addView(button, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
     }
 
+    TaskStore.Task task(){return task;}
+
+    void setClockOnly(boolean value){
+        clockOnly=value;
+        deadline.setTextSize(value && task.due()!=null?18:13);
+        refreshTime(System.currentTimeMillis());
+    }
+
     long refreshTime(long now) {
         Long due = task.due();
         boolean expanded = mode == Mode.EXPANDED;
         String date = due == null ? "无截止时间" : expanded ? "截止 " + TaskTime.full(due, ZoneId.systemDefault())
-                : TaskTime.compact(due, now, ZoneId.systemDefault());
+                : clockOnly ? TaskGroups.clock(due,ZoneId.systemDefault()) : TaskTime.compact(due, now, ZoneId.systemDefault());
         String remaining = task.done() ? "已完成" : due == null ? "—" : TaskTime.remaining(due, now);
         TextView dateLabel = expanded ? fullDeadline : deadline;
         if (!TextUtils.equals(dateLabel.getText(), date)) dateLabel.setText(date);
@@ -305,6 +325,8 @@ final class TaskCardView extends FrameLayout {
             remainingLabel.setText(expanded ? emphasizeNumbers(remaining) : remaining);
         }
         int color = task.done() || due == null ? MUTED : due <= now ? OVERDUE : ACTIVE;
+        deadline.setTextColor(color==OVERDUE?OVERDUE:INK);
+        if(!expanded)countdown.setVisibility(due==null&&!task.done()?GONE:VISIBLE);
         if (remainingLabel.getCurrentTextColor() != color) remainingLabel.setTextColor(color);
         return task.done() || due == null ? Long.MAX_VALUE : TaskTime.nextChange(due, now);
     }
@@ -325,8 +347,8 @@ final class TaskCardView extends FrameLayout {
         button.setMinWidth(0);
         button.setMinimumWidth(0);
         button.setPadding(0, 0, 0, 0);
-        button.setTextColor(color);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24225138), rounded(0x66FFFFFF, 10), null));
+        ThemeUi.button(button,label==R.string.task_card_complete);
+        if(color==OVERDUE) button.setTextColor(color);
         button.setEnabled(enabled);
         if (!enabled) button.setAlpha(0.45f);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1);

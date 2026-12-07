@@ -26,9 +26,9 @@ import java.util.List;
 import java.util.Set;
 
 public final class MonitoringActivity extends Activity {
-    private static final int INK = 0xFF17332B;
+    private static final int INK = SoftSurface.INK;
     private static final int SUBTLE = 0xFF475D55;
-    private static final int GREEN = 0xFF116654;
+    private static final int GREEN = ThemeUi.GREEN;
     private MonitoringSettings settings;
 
     @Override
@@ -36,7 +36,7 @@ public final class MonitoringActivity extends Activity {
         super.onCreate(savedState);
         settings = new MonitoringSettings(this);
         LinearLayout root = column();
-        root.setBackgroundColor(0xFFF3F7F5);
+        root.setBackgroundColor(SoftSurface.BG);
         if (Build.VERSION.SDK_INT >= 35) {
             root.setOnApplyWindowInsetsListener((view, insets) -> {
                 Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -44,13 +44,14 @@ public final class MonitoringActivity extends Activity {
                 return insets;
             });
         }
-        LinearLayout header = new LinearLayout(this);
+        PageHeader header = new PageHeader(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(20), dp(12), dp(20), dp(8));
-        header.addView(button("返回", view -> finish()));
+        ThemeUi.addBack(header, "返回设置", this::finish);
         TextView heading = label(getString(R.string.group_monitoring), 24, INK);
+        heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         heading.setAccessibilityHeading(true);
-        header.addView(heading);
+        header.title(heading);
         root.addView(header);
 
         ScrollView scroll = new ScrollView(this);
@@ -60,28 +61,29 @@ public final class MonitoringActivity extends Activity {
         scroll.addView(page);
         add(page, label("微信群请填写完整群名和本人群昵称。消息需明确 @ 你并交给你办理。仅 @所有人会跳过。其他软件可填写群资料辅助识别。",
                 14, SUBTLE), 6);
-        for (App app : App.values()) add(page, appCard(app), 12);
+        LinearLayout group=column();
+        group.setBackground(new SoftSurface(group,23,false));
+        group.setPadding(dp(16),dp(8),dp(16),dp(8));
+        page.setClipToPadding(false);page.setClipChildren(false);
+        add(page,group,18);
+        for(App app:App.values())add(group,appCard(app),0);
         setContentView(root);
     }
 
     private LinearLayout appCard(App app) {
         LinearLayout card = column();
-        card.setPadding(dp(16), dp(8), dp(16), dp(8));
-        GradientDrawable surface = new GradientDrawable();
-        surface.setColor(0xFFFFFFFF);
-        surface.setCornerRadius(dp(14));
-        card.setBackground(surface);
-
-        add(card, label(app.label, 17, INK), 4);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(label(app.label,16,INK),new LinearLayout.LayoutParams(0,-2,1));
         Button manage = button("", null);
         manage.setOnClickListener(view -> manage(app, manage));
         updateManage(app, manage);
-        add(card, manage, 0);
+        card.addView(manage);card.setOnClickListener(v->manage.performClick());
         return card;
     }
 
     private void updateManage(App app, Button manage) {
-        manage.setText("管理群聊资料（" + groups(app).size() + "）");
+        manage.setText(groups(app).size()+" 个群聊　›");
         manage.setContentDescription(app.label + " · " + manage.getText());
     }
 
@@ -91,7 +93,7 @@ public final class MonitoringActivity extends Activity {
 
     private void manage(App app, Button button) {
         List<Conversation> entries = groups(app);
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle(app.label + "群聊资料")
+        AlertDialog.Builder dialog = new ThemeUi.Builder(this).setTitle(app.label + "群聊资料")
                 .setPositiveButton("添加群聊", (view, which) -> edit(app, button, null))
                 .setNegativeButton("关闭", null);
         if (entries.isEmpty()) {
@@ -108,28 +110,28 @@ public final class MonitoringActivity extends Activity {
         LinearLayout fields = column();
         fields.setPadding(dp(22), dp(6), dp(22), dp(6));
         EditText title = new EditText(this);
-        title.setSingleLine(true);
+        ThemeUi.field(title);title.setSingleLine(true);
         title.setFilters(new InputFilter[]{new InputFilter.LengthFilter(120)});
         title.setHint("群名称（与聊天标题一致）");
         title.setText(previous == null ? "" : previous.title());
         add(fields, title, 0);
 
         EditText aliases = new EditText(this);
-        aliases.setMaxLines(3);
+        ThemeUi.field(aliases);aliases.setMaxLines(3);
         aliases.setFilters(new InputFilter[]{new InputFilter.LengthFilter(400)});
         aliases.setHint("我在群中的昵称（可填多个，用逗号分隔）");
         aliases.setText(previous == null ? "" : String.join("、", previous.aliases()));
-        add(fields, aliases, 5);
+        add(fields, aliases, 14);
         CheckBox shared = new CheckBox(this);
         shared.setText("群里有人和我同名，仅凭这个名字时跳过");
         shared.setChecked(previous != null && previous.sharedAlias());
         add(fields, shared, 4);
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+        AlertDialog.Builder builder = new ThemeUi.Builder(this)
                 .setTitle(previous == null ? "添加群聊" : "编辑群聊")
                 .setView(fields).setNegativeButton("取消", null).setPositiveButton("保存", null);
         if (previous != null) {
-            builder.setNeutralButton("移除", (view, which) -> new AlertDialog.Builder(this)
+            builder.setNeutralButton("移除", (view, which) -> new ThemeUi.Builder(this)
                     .setTitle("移除这条群聊资料？").setMessage(previous.title())
                     .setNegativeButton("取消", null).setPositiveButton("移除", (confirm, action) -> {
                         settings.save(app, previous, null);
@@ -166,7 +168,7 @@ public final class MonitoringActivity extends Activity {
             dialog.dismiss();
             manage(app, button);
         }));
-        dialog.show();
+        dialog.show();ThemeUi.style(dialog);
     }
 
     private LinearLayout column() {

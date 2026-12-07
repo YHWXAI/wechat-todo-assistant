@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="192" android:viewportHeight="192">
+    <!-- The center 128 units match the artwork. Extend the cropped body into the launcher bleed. -->
+    <group android:translateX="32" android:translateY="32">
+        <path android:fillColor="#22282A" android:pathData="M-32,160V22L19,50L16,18L41,36L51,5L65,36L84,23L81,57L95,78L83,160Z"/>
+        <path android:fillColor="#FFFFF1" android:pathData="M-32,160L-3,126Q17,75 42,58Q58,50 71,66L111,67Q104,85 85,94L70.33,160Z"/>
+        <path android:fillColor="#22282A" android:pathData="M29,63a11,11 0,1 0,22 0a11,11 0,1 0,-22 0"/>
+        <path android:fillColor="#FF875C" android:pathData="M34,63a6,6 0,1 0,12 0a6,6 0,1 0,-12 0M45,87a8,4 0,1 0,16 0a8,4 0,1 0,-16 0"/>
+        <path android:fillColor="#18201D" android:pathData="M63,73a5,5 0,1 0,10 0a5,5 0,1 0,-10 0M100,66a9,8 0,1 0,18 0a9,8 0,1 0,-18 0"/>
+        <path android:strokeColor="#18201D" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M74,94Q83,95 88,90"/>
+    </group>
+</vector>

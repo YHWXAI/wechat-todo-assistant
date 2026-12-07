@@ -17,15 +17,18 @@ import java.util.EnumMap;
 import java.util.function.Consumer;
 
 final class BottomNavigation extends FrameLayout {
-    static final int BAR_COLOR = 0xFF292B2E;
-    private static final int BAR_OFFSET = 18;
-    private static final int ROW_HEIGHT = 60;
-    private static final int ACTIVE = 0xFFE2F4A7;
-    private static final int INACTIVE = 0xFFE0EBE5;
+    static final int BAR_COLOR = SoftSurface.BG;
+    private static final int BAR_OFFSET = 12;
+    private static final int ROW_HEIGHT = 68;
+    private static final int ACTIVE = SoftSurface.INK;
+    private static final int INACTIVE = 0xff606d66;
 
     enum Tab {
         HOME(R.string.nav_home, R.drawable.ic_nav_home), DAILY(R.string.nav_daily, R.drawable.ic_nav_daily),
-        WORK(R.string.nav_work, R.drawable.ic_nav_work), SETTINGS(R.string.settings_title, R.drawable.ic_nav_settings);
+        WORK(R.string.nav_work, R.drawable.ic_nav_work), SETTINGS(R.string.settings_title, R.drawable.ic_nav_settings),
+        // Home shortcuts share the list frame without adding more bottom bar buttons.
+        PARCEL(R.string.parcel_title,R.drawable.home_parcel), REPEAT(R.string.repeat_title,R.drawable.home_repeat),
+        NOTES(R.string.notes,R.drawable.nav_notes), TIMER(R.string.timer,R.drawable.nav_timer);
 
         final int label;
         final int icon;
@@ -40,49 +43,75 @@ final class BottomNavigation extends FrameLayout {
 
     private final EnumMap<Tab, TabItem> tabs = new EnumMap<>(Tab.class);
 
-    BottomNavigation(Context context, int surfaceColor, Consumer<Tab> onTab, Runnable onAdd) {
+    BottomNavigation(Context context, Consumer<Tab> onTab, Runnable onAdd) {
         super(context);
-        GradientDrawable surface = new GradientDrawable();
-        surface.setColor(BAR_COLOR);
-        float corner = dp(18);
-        surface.setCornerRadii(new float[]{corner, corner, corner, corner, 0, 0, 0, 0});
+        setClipChildren(false);
         View bar = new View(context);
-        bar.setBackground(surface);
-        FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
-        barParams.topMargin = dp(BAR_OFFSET);
-        addView(bar, barParams);
+        bar.setBackground(new SoftSurface(bar,28,false));
+        FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT,dp(ROW_HEIGHT));
+        barParams.setMargins(dp(20),dp(BAR_OFFSET),dp(20),0);
+        addView(bar,barParams);
 
         LinearLayout row = new LinearLayout(context);
         row.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         addTab(row, Tab.HOME, onTab);
-        addTab(row, Tab.DAILY, onTab);
+        addTab(row, Tab.NOTES, onTab);
         row.addView(new View(context), slot());
-        addTab(row, Tab.WORK, onTab);
+        addTab(row, Tab.TIMER, onTab);
         addTab(row, Tab.SETTINGS, onTab);
         FrameLayout.LayoutParams rowParams = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(ROW_HEIGHT));
-        rowParams.topMargin = dp(BAR_OFFSET);
+        rowParams.setMargins(dp(30),dp(BAR_OFFSET),dp(30),0);
         addView(row, rowParams);
 
-        ImageButton add = new ImageButton(context);
-        add.setContentDescription(context.getText(R.string.manual_add));
+        add = new ImageButton(context);
+        add.setContentDescription("新建");
         add.setImageResource(R.drawable.ic_nav_add);
-        add.setImageTintList(ColorStateList.valueOf(0xFFFFFFFF));
-        add.setScaleType(ImageView.ScaleType.CENTER);
-        add.setPadding(0, 0, 0, 0);
-        GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(0xFF3B3E43);
-        circle.setStroke(dp(3), surfaceColor);
-        add.setBackground(new RippleDrawable(ColorStateList.valueOf(0x38FFFFFF), circle, null));
-        add.setElevation(dp(3));
+        add.setImageTintList(ColorStateList.valueOf(SoftSurface.INK));
+        add.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        add.setPadding(dp(12), dp(12), dp(12), dp(12));
+        View well = new View(context);
+        well.setBackground(new SoftSurface(well, 28, true));
+        center(well, 56);
+        GradientDrawable cap = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xfffafcf9, 0xffe0e6e1});
+        cap.setShape(GradientDrawable.OVAL);
+        cap.setStroke(dp(1), 0x88ffffff);
+        add.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22556655),
+                new android.graphics.drawable.InsetDrawable(cap, dp(5)), null));
         add.setOnClickListener(view -> onAdd.run());
-        int diameter = dp(58);
-        addView(add, new FrameLayout.LayoutParams(diameter, diameter, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        center(add, 56);
         select(Tab.HOME);
     }
 
+    private ImageButton add;
+    void enabled(boolean active){add.setEnabled(active);add.setAlpha(active?1f:.38f);}
+    void longAdd(Runnable action){add.setOnLongClickListener(v->{action.run();return true;});}
+    void choose(Consumer<Tab> pick){
+        Context c=getContext();
+        LinearLayout menu=new LinearLayout(c);menu.setOrientation(LinearLayout.VERTICAL);menu.setPadding(dp(14),dp(6),dp(14),dp(6));
+        android.widget.PopupWindow popup=new android.widget.PopupWindow(menu,dp(188),LayoutParams.WRAP_CONTENT,true);
+        GradientDrawable bg=new GradientDrawable();bg.setColor(0xfff5f8f5);bg.setCornerRadius(dp(22));
+        popup.setBackgroundDrawable(bg);popup.setElevation(dp(12));popup.setOutsideTouchable(true);
+        for(Tab t:new Tab[]{Tab.DAILY,Tab.WORK,Tab.REPEAT,Tab.TIMER,Tab.NOTES}){
+            TextView v=new TextView(c);v.setText(t==Tab.DAILY?"日常待办":t==Tab.WORK?"工作待办":c.getString(t.label));
+            v.setTextSize(17);v.setTextColor(ThemeUi.INK);v.setTypeface(Typeface.DEFAULT_BOLD);v.setGravity(Gravity.CENTER_VERTICAL);
+            int icon=switch(t){case DAILY->R.drawable.home_daily;case WORK->R.drawable.home_work;default->t.icon;};
+            var d=c.getDrawable(icon);d.setBounds(0,0,dp(27),dp(27));v.setCompoundDrawables(d,null,null,null);
+            v.setCompoundDrawablePadding(dp(15));v.setPadding(dp(16),0,0,0);
+            v.setOnClickListener(x->{popup.dismiss();pick.accept(t);});menu.addView(v,-1,dp(54));
+        }
+        int[] pos=new int[2];add.getLocationInWindow(pos);add.setRotation(45);
+        popup.setOnDismissListener(()->add.setRotation(0));
+        popup.showAtLocation(this,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,Math.max(dp(8),pos[1]-dp(306)));
+    }
+    private void center(View v,int size) {
+        LayoutParams lp=new LayoutParams(dp(size),dp(size),Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+        lp.topMargin=dp(BAR_OFFSET+(ROW_HEIGHT-size)/2);
+        addView(v,lp);
+    }
+
     int heightWithInset(int bottomInset) {
-        return dp(BAR_OFFSET + ROW_HEIGHT) + bottomInset;
+        return dp(BAR_OFFSET + ROW_HEIGHT + 10) + bottomInset;
     }
 
     void select(Tab selected) {
@@ -90,7 +119,9 @@ final class BottomNavigation extends FrameLayout {
             boolean active = tab == selected;
             int tint = active ? ACTIVE : INACTIVE;
             item.target().setSelected(active);
-            item.icon().setImageTintList(ColorStateList.valueOf(tint));
+            boolean home=active && tab==Tab.HOME;
+            item.icon().setImageResource(home?R.drawable.home_selected:tab.icon);
+            item.icon().setImageTintList(home?null:ColorStateList.valueOf(tint));
             item.caption().setTextColor(tint);
             item.caption().setTypeface(Typeface.DEFAULT, active ? Typeface.BOLD : Typeface.NORMAL);
         });

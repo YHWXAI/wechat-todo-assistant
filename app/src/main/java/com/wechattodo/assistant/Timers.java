@@ -1,0 +1,100 @@
+package com.wechattodo.assistant;
+
+import android.app.*;
+import android.content.*;
+import android.net.Uri;
+import android.os.SystemClock;
+import android.provider.Settings;
+import java.util.*;
+import org.json.*;
+
+final class Timers {
+    static final String CHANNEL="timer_end";
+    static final String ACTION="com.wechattodo.assistant.TIMER";
+    record Timer(String id,String name,long total,long wall,long elapsed,int boot,boolean fixed,long paused,boolean ringing){
+        long left(Context c){
+            if(ringing)return 0;
+            if(paused>0)return paused;
+            return Math.max(0,!fixed&&boot==bootId(c)?elapsed-SystemClock.elapsedRealtime():wall-System.currentTimeMillis());
+        }
+        Timer pause(Context c){return paused>0?start(c,id,name,total,paused,false):new Timer(id,name,total,wall,elapsed,boot,false,Math.max(1,left(c)),false);}
+    }
+    static int bootId(Context c){return Settings.Global.getInt(c.getContentResolver(),Settings.Global.BOOT_COUNT,-1);}
+    static Timer start(Context c,String id,String name,long total,long left,boolean fixed){
+        return new Timer(id,name,total,System.currentTimeMillis()+left,SystemClock.elapsedRealtime()+left,bootId(c),fixed,0,false);
+    }
+    static SharedPreferences db(Context c){return c.getSharedPreferences("timers",0);}
+    static List<Timer> list(Context c){
+        List<Timer> out=new ArrayList<>();
+        for(var e:db(c).getAll().entrySet())try{
+            JSONArray a=new JSONArray((String)e.getValue());
+            out.add(new Timer(e.getKey(),a.getString(0),a.getLong(1),a.getLong(2),a.getLong(3),a.getInt(4),a.getBoolean(5),a.getLong(6),a.getBoolean(7)));
+        }catch(JSONException ignored){}
+        out.sort(Comparator.comparingLong(t->t.paused>0?Long.MAX_VALUE:t.wall));return out;
+    }
+    static Timer get(Context c,String id){for(Timer t:list(c))if(t.id.equals(id))return t;return null;}
+    static void remember(Context c,Timer t){
+        SharedPreferences p=c.getSharedPreferences("recentTimers",0);
+        String s=new JSONArray().put(t.name).put(t.total).toString();
+        List<String> values=new ArrayList<>();values.add(s);
+        for(int i=0;i<3;i++){String v=p.getString(""+i,null);if(v!=null&&!values.contains(v))values.add(v);}
+        var edit=p.edit();for(int i=0;i<Math.min(3,values.size());i++)edit.putString(""+i,values.get(i));edit.apply();
+    }
+    static void put(Context c,Timer t){
+        db(c).edit().putString(t.id,new JSONArray().put(t.name).put(t.total).put(t.wall).put(t.elapsed).put(t.boot).put(t.fixed).put(t.paused).put(t.ringing).toString()).apply();
+    }
+    static PendingIntent action(Context c,String id,String op){
+        Intent i=new Intent(c,Reminders.class).setAction(ACTION).setData(Uri.parse("hedgehog://timer/"+id+"/"+op));
+        return PendingIntent.getBroadcast(c,0,i,PendingIntent.FLAG_IMMUTABLE);
+    }
+    static PendingIntent open(Context c,String id){
+        Intent i=new Intent(c,PlanActivity.class).setAction(ACTION).setData(Uri.parse("hedgehog://view/"+id))
+            .putExtra("mode","timer").putExtra("id",id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(c,0,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+    static void schedule(Context c,Timer t){
+        AlarmManager a=c.getSystemService(AlarmManager.class);PendingIntent p=action(c,t.id,"fire");
+        if(t.paused>0||t.ringing){a.cancel(p);return;}
+        long at=System.currentTimeMillis()+t.left(c);
+        if(!t.fixed&&Math.abs(at-t.wall)>1500)put(c,start(c,t.id,t.name,t.total,t.left(c),false));
+        if(a.canScheduleExactAlarms())try{a.setAlarmClock(new AlarmManager.AlarmClockInfo(at,open(c,t.id)),p);return;}catch(SecurityException ignored){}
+        a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,p);
+    }
+    static void finish(Context c,String id,boolean again){
+        Timer t=get(c,id);if(t==null)return;
+        c.getSystemService(AlarmManager.class).cancel(action(c,id,"fire"));
+        c.getSystemService(NotificationManager.class).cancel(id,1);
+        db(c).edit().remove(id).apply();
+        if(again){Timer n=start(c,id,t.name,t.total,t.total,false);put(c,n);schedule(c,n);}
+        TaskStore.signalChange(c);
+    }
+    private static final WeakHashMap<Activity,Map<String,AlertDialog>> dialogs=new WeakHashMap<>();
+    static void alert(Activity a){
+        if(a.isFinishing()||a.isDestroyed())return;
+        Map<String,AlertDialog> shown=dialogs.computeIfAbsent(a,k->new HashMap<>());
+        for(String id:new ArrayList<>(shown.keySet())){
+            Timer t=get(a,id);if(t==null||!t.ringing())shown.get(id).dismiss();
+        }
+        for(Timer t:list(a))if(t.ringing&&!shown.containsKey(t.id)){
+            AlertDialog d=new ThemeUi.Builder(a).setTitle(t.name+"时间到").setMessage("倒计时已结束").setCancelable(false)
+                .setNegativeButton("再来一次",(x,i)->finish(a,t.id,true)).setPositiveButton("停止",(x,i)->finish(a,t.id,false)).show();
+            shown.put(t.id,d);d.setOnDismissListener(x->shown.remove(t.id));
+        }
+    }
+    static void receive(Context c,Intent i){
+        var path=i.getData().getPathSegments();Timer t=get(c,path.get(0));if(t==null)return;
+        String op=path.get(1);
+        if(!op.equals("fire")){if(t.ringing)finish(c,t.id,op.equals("again"));return;}
+        if(t.paused>0||t.ringing)return;
+        if(t.left(c)>0){schedule(c,t);return;}
+        put(c,new Timer(t.id,t.name,t.total,t.wall,t.elapsed,t.boot,t.fixed,0,true));
+        Notification n=new Notification.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_reminder)
+          .setContentTitle(t.name+"时间到").setContentText("倒计时已结束").setContentIntent(open(c,t.id))
+          .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PRIVATE)
+          .setDeleteIntent(action(c,t.id,"stop")).addAction(new Notification.Action.Builder(null,"再来一次",action(c,t.id,"again")).build())
+          .addAction(new Notification.Action.Builder(null,"停止",action(c,t.id,"stop")).build()).build();
+        n.flags|=Notification.FLAG_INSISTENT;
+        Reminders.post(c,"倒计时",t.wall,CHANNEL,()->c.getSystemService(NotificationManager.class).notify(t.id,1,n));
+        TaskStore.signalChange(c);
+    }
+}

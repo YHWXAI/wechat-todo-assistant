@@ -12,31 +12,42 @@ import static com.wechattodo.assistant.SuggestionPolicy.Slot;
 public final class Suggestions extends BroadcastReceiver {
     static final String CHANNEL="task_suggestions";
     private static final long DAY=86400000L;
-    static SharedPreferences prefs(Context c){return c.getSharedPreferences(CHANNEL,0);}
-    static boolean enabled(Context c){return prefs(c).getBoolean("enabled",true);}
+    static SharedPreferences prefs(Context c){
+        SharedPreferences p=c.getSharedPreferences(CHANNEL,0);
+        if(p.contains("enabled"))p.edit().remove("enabled").apply();
+        resetLegacyTimes(p);
+        return p;
+    }
+    // Both the listener and settings can be the first caller after an upgrade.
+    static synchronized void resetLegacyTimes(SharedPreferences p){
+        String marker="commonTimesInitialized";
+        if(p.getBoolean(marker,false))return;
+        var edit=p.edit();
+        for(Slot slot:Slot.values()){
+            edit.remove(slot.name()).remove("last"+slot).remove("count"+slot);
+        }
+        edit.putBoolean(marker,true).apply();
+    }
     static LocalTime time(Context c,Slot s){
         return LocalTime.parse(prefs(c).getString(s.name(),s.initial().toString()));
     }
     static void setTime(Context c,Slot s,LocalTime t){
-        prefs(c).edit().putString(s.name(),t.toString()).remove("last"+s).remove("count"+s).apply();
+        saveTime(prefs(c),s,t);
+    }
+    private static void saveTime(SharedPreferences p,Slot s,LocalTime t){
+        p.edit().putString(s.name(),t.toString()).remove("last"+s).remove("count"+s).apply();
     }
     // Three consecutive confirmations of the same alternative, on the suggested day.
-    private static void learn(Context c,String key,long proposed,long chosen){
+    static void learn(SharedPreferences p,String key,long proposed,long chosen){
         if(key.isEmpty())return;
         ZoneId zone=ZoneId.systemDefault();
         var before=Instant.ofEpochMilli(proposed).atZone(zone);
         var after=Instant.ofEpochMilli(chosen).atZone(zone);
         if(!before.toLocalDate().equals(after.toLocalDate()))return;
         String value=after.toLocalTime().toString();
-        var p=prefs(c);
         int count=value.equals(p.getString("last"+key,""))?p.getInt("count"+key,0)+1:1;
-        if(count>=3)setTime(c,Slot.valueOf(key),after.toLocalTime());
+        if(count>=3)saveTime(p,Slot.valueOf(key),after.toLocalTime());
         else p.edit().putString("last"+key,value).putInt("count"+key,count).apply();
-    }
-    static void enable(Context c,boolean enabled){
-        prefs(c).edit().putBoolean("enabled",enabled).apply();
-        if(!enabled) for(String k:prefs(c).getAll().keySet())
-            if(k.startsWith("body:"))finish(c,k.substring(5));
     }
     private static PendingIntent action(Context c,String id,String action){
         boolean edit=action.equals("edit") || action.equals("open");
@@ -55,7 +66,6 @@ public final class Suggestions extends BroadcastReceiver {
     }
     static void offer(Context c,String label,TaskStore.Origin origin,String original,String body,String message,
                       long received,long stamp,SuggestionPolicy.Plan plan){
-        if(!enabled(c))return;
         var manager=c.getSystemService(NotificationManager.class);
         NotificationChannel channel=new NotificationChannel(CHANNEL,"智能待办建议",NotificationManager.IMPORTANCE_HIGH);
         channel.setSound(null,null);
@@ -78,7 +88,6 @@ public final class Suggestions extends BroadcastReceiver {
     }
     static void restore(Context c){
         prune(c);
-        if(!enabled(c))return;
         for(String key:prefs(c).getAll().keySet())
             if(key.startsWith("body:"))post(c,key.substring(5));
     }
@@ -107,7 +116,7 @@ public final class Suggestions extends BroadcastReceiver {
         c.getSystemService(NotificationManager.class).cancel(id,1);
     }
     static boolean valid(Context c,String id){
-        return enabled(c)&&prefs(c).getLong("expires:"+id,0)>System.currentTimeMillis();
+        return prefs(c).getLong("expires:"+id,0)>System.currentTimeMillis();
     }
     static void accept(Context c,String id,String body,long due){
         var p=prefs(c);
@@ -117,7 +126,7 @@ public final class Suggestions extends BroadcastReceiver {
         var task=TaskStore.get(c).add(p.getString("label:"+id,""),p.getString("original:"+id,""),body,due,
             p.getLong("stamp:"+id,0),new TaskStore.Origin(p.getString("pkg:"+id,""),p.getString("sender:"+id,null)));
         if(task!=null){
-            learn(c,p.getString("slot:"+id,""),p.getLong("due:"+id,0),due);
+            learn(p,p.getString("slot:"+id,""),p.getLong("due:"+id,0),due);
             Reminders.scheduleNext(c);
             TaskStore.signalChange(c);
         }

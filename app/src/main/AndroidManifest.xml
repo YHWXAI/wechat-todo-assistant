@@ -6,7 +6,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <queries>
+        <intent><action android:name="android.provider.Telephony.SMS_DELIVER" /></intent>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="smsto" />
+        </intent>
         <package android:name="com.tencent.mm" />
         <package android:name="com.tencent.wework" />
         <package android:name="com.tencent.mobileqq" />
@@ -26,7 +32,7 @@
         android:dataExtractionRules="@xml/data_extraction"
         android:enableOnBackInvokedCallback="true"
         android:usesCleartextTraffic="false"
-        android:icon="@drawable/ic_todo"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/AppTheme">
         <activity android:name=".MainActivity" android:exported="true">
@@ -34,9 +40,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/*"/>
+            </intent-filter>
         </activity>
+        <activity android:name=".PlanActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+        <service android:name=".Maintenance" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
+        <activity android:name=".NotesActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".SuggestionActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity=".suggestions" android:theme="@style/SuggestionTheme" />
         <receiver android:name=".Suggestions" android:exported="false" />
+        <activity android:name=".UtilitiesActivity" android:exported="false" />
         <activity android:name=".MonitoringActivity" android:exported="false" />
         <service
             android:name=".WeChatListener"
@@ -50,6 +65,8 @@
         <receiver android:name=".Reminders" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>

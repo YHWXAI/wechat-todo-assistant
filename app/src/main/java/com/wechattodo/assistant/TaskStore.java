@@ -22,14 +22,18 @@ final class TaskStore extends SQLiteOpenHelper {
     private static final long EVENT_RETENTION = 2 * 24 * 60 * 60_000L;
     private static final long FORMAT_MATCH_WINDOW = 12_000L;
     private static final String[] COLUMNS = {"_id", "source", "body", "due", "done", "reminded", "manual_category",
-            "app_package", "sender", "original_body"};
+            "app_package", "sender", "original_body", "title"};
     private static final String PENDING = "withdrawn = 0 AND due IS NOT NULL AND done = 0 AND reminded = 0";
     private static TaskStore instance;
 
     record Origin(String packageName, String sender) {}
 
     record Task(long id, String source, String body, Long due, boolean done, boolean reminded,
-                TaskCategory manualCategory, Origin origin, String originalBody) {
+                TaskCategory manualCategory, Origin origin, String originalBody, String title) {
+        Task(long id,String source,String body,Long due,boolean done,boolean reminded,TaskCategory category,Origin origin,String original){
+            this(id,source,body,due,done,reminded,category,origin,original,null);
+        }
+        String display(){return title==null||title.isBlank()?body:title;}
         TaskCategory category() {
             return manualCategory == null ? TaskCategory.classify(body, source) : manualCategory;
         }
@@ -43,7 +47,7 @@ final class TaskStore extends SQLiteOpenHelper {
     }
 
     private TaskStore(Context context) {
-        super(context, "tasks.db", null, 8);
+        super(context, "tasks.db", null, 9);
     }
 
     @Override
@@ -51,7 +55,7 @@ final class TaskStore extends SQLiteOpenHelper {
         database.execSQL("CREATE TABLE tasks (_id INTEGER PRIMARY KEY AUTOINCREMENT, "
                 + "source TEXT NOT NULL, body TEXT NOT NULL, due INTEGER, "
                 + "done INTEGER NOT NULL DEFAULT 0, reminded INTEGER NOT NULL DEFAULT 0, manual_category TEXT, "
-                + "app_package TEXT, sender TEXT, original_body TEXT)");
+                + "app_package TEXT, sender TEXT, original_body TEXT, title TEXT)");
         database.execSQL("CREATE TABLE seen (fingerprint TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)");
         createNotificationHistory(database);
         addRevisionFields(database);
@@ -59,6 +63,7 @@ final class TaskStore extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(SQLiteDatabase database, int previous, int current) {
+        if(previous<9)database.execSQL("ALTER TABLE tasks ADD COLUMN title TEXT");
         if (previous < 4 && current >= 4) {
             database.execSQL("ALTER TABLE tasks ADD COLUMN manual_category TEXT");
         }
@@ -183,6 +188,29 @@ final class TaskStore extends SQLiteOpenHelper {
         return false;
     }
 
+    void importTask(long id,String source,String title,String body,Long due,TaskCategory category){
+        ContentValues v=new ContentValues();
+        v.put("title",title);
+        v.put("body",body);
+        v.put("due",due);
+        v.put("manual_category",category.name());
+        SQLiteDatabase db=getWritableDatabase();
+        if(id==0){
+            v.put("source",source);
+            db.insertOrThrow("tasks",null,v);
+        }else{
+            db.beginTransaction();
+            try(Cursor c=db.query("tasks",COLUMNS,"_id=?",args(id),null,null,null)){
+                if(!c.moveToFirst())throw new IllegalStateException("待办已删除");
+                Task old=read(c);
+                if(!Objects.equals(old.due(),due))v.put("reminded",0);
+                if(old.originalBody()==null)v.put("original_body",old.body());
+                db.update("tasks",v,"_id=?",args(id));
+                db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
+        }
+    }
+
     void addManual(String body, Long due, TaskCategory category) {
         String text = body.strip();
         if (text.isEmpty()) throw new IllegalArgumentException("Empty task");
@@ -247,6 +275,24 @@ final class TaskStore extends SQLiteOpenHelper {
         getWritableDatabase().delete("tasks", "_id = ?", args(id));
     }
 
+    // Only delete the exact still-overdue rows shown when confirmation opened.
+    static List<Long> deleteOverdue(SQLiteDatabase db, List<Task> snapshot, long now) {
+        List<Long> removed = new ArrayList<>();
+        db.beginTransaction();
+        try {
+            for (Task task : snapshot) {
+                if (!TaskGroups.overdue(task.done(),task.due(),now)) continue;
+                int count = db.delete("tasks", "_id=? AND due=? AND body=? AND done=0 AND withdrawn=0",
+                        new String[]{Long.toString(task.id()), Long.toString(task.due()), task.body()});
+                if (count == 1) removed.add(task.id());
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return removed;
+    }
+
     boolean postpone(long id, long due) {
         try (var stmt = getWritableDatabase().compileStatement("UPDATE tasks SET due=?, reminded=0, "
                 + "original_body=COALESCE(original_body,body) WHERE _id=? AND withdrawn=0 AND done=0 AND (due IS NULL OR due<?)")) {
@@ -293,7 +339,7 @@ final class TaskStore extends SQLiteOpenHelper {
         Origin origin = packageName == null && sender == null ? null : new Origin(packageName, sender);
         return new Task(cursor.getLong(0), cursor.getString(1), cursor.getString(2),
                 cursor.isNull(3) ? null : cursor.getLong(3), cursor.getInt(4) != 0, cursor.getInt(5) != 0, category,
-                origin, cursor.getString(9));
+                origin, cursor.getString(9),cursor.getString(10));
     }
 
     private static String[] args(long value) {

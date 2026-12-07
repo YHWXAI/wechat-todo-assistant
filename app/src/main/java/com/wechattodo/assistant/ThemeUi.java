@@ -1,0 +1,128 @@
+package com.wechattodo.assistant;
+
+import android.app.*;
+import android.content.Context;
+
+import android.graphics.Typeface;
+import android.graphics.drawable.*;
+import android.view.*;
+import android.widget.*;
+
+final class ThemeUi {
+    static final int OLIVE=0xffabbb64, GREEN=0xff596727, INK=SoftSurface.INK, RED=0xffb65033;
+    static int dp(Context c,int n){return Math.round(n*c.getResources().getDisplayMetrics().density);}
+    // A 36 dp face inside a 48 dp touch target. Keep the visible edge on the page margin.
+    static void addBack(LinearLayout header, String description, Runnable action) {
+        Context c = header.getContext();
+        ImageButton back = new ImageButton(c);
+        int inset = dp(c, 6);
+        StateListDrawable face = new StateListDrawable();
+        face.addState(new int[]{android.R.attr.state_pressed}, new SoftSurface(back, 18, true));
+        face.addState(new int[]{}, new SoftSurface(back, 18, false));
+        back.setBackground(new InsetDrawable(face, inset));
+        back.setStateListAnimator(null);
+        back.setPadding(0, 0, 0, 0);
+        back.setScaleType(ImageView.ScaleType.CENTER);
+        back.setImageResource(R.drawable.ic_back);
+        back.setContentDescription(description);
+        back.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(c, 48), dp(c, 48));
+        lp.setMarginStart(-inset);
+        lp.setMarginEnd(inset);
+        header.setClipChildren(false);
+        header.setClipToPadding(false);
+        header.addView(back, lp);
+    }
+
+    static void buttonSize(TextView v,int size){
+        v.setTextSize(size);
+        int minimum=dp(v.getContext(),size);
+        if(v.getTextSize()<minimum)v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,minimum);
+    }
+
+    static void button(TextView v,boolean primary){
+        button(v,primary,16,48);
+    }
+    static void button(TextView v,boolean primary,int corner,int height){
+        Context c=v.getContext();
+        StateListDrawable bg=new StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_pressed},SoftSurface.button(v,corner,primary,true));
+        bg.addState(new int[0],SoftSurface.button(v,corner,primary,false));
+        v.setBackgroundTintList(null);
+        v.setStateListAnimator(null);
+        v.setElevation(0);
+        v.setClipToOutline(false);
+        v.setBackground(bg);
+        v.setTextColor(primary?0xff34421d:INK);
+        v.setTypeface(Typeface.create(Typeface.DEFAULT,primary?600:500,false));
+        buttonSize(v,15);
+        v.setLetterSpacing(0);
+        v.setGravity(Gravity.CENTER);
+        v.setPadding(dp(c,10),dp(c,6),dp(c,10),dp(c,6));
+        v.setMinimumHeight(dp(c,height));
+        v.setMinHeight(dp(c,height));
+    }
+
+    // Inline icons keep the icon and label centred together at every button width.
+    static void buttonIcon(TextView v,int resource){
+        String label=v.getText().toString();
+        Drawable icon=v.getContext().getDrawable(resource).mutate();
+        icon.setTint(v.getCurrentTextColor());
+        int size=Math.round(v.getTextSize()*1.4f);
+        icon.setBounds(0,0,size,size);
+        android.text.SpannableString text=new android.text.SpannableString("\ufffc  "+label);
+        text.setSpan(new android.text.style.ImageSpan(icon,android.text.style.DynamicDrawableSpan.ALIGN_CENTER),
+                0,1,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        v.setText(text);
+        v.setContentDescription(label);
+    }
+
+    static void field(TextView v){
+        int p=dp(v.getContext(),14);
+        v.setBackgroundTintList(null);
+        v.setBackground(new SoftSurface(v,16,true));
+        v.setTextColor(INK);
+        v.setHintTextColor(0xff69736e);
+        v.setTextSize(16);
+        v.setPadding(p,p,p,p);
+    }
+    static class Builder extends AlertDialog.Builder {
+        Builder(Context c){super(c);}
+        @Override public Builder setTitle(int id){return setTitle(getContext().getText(id));}
+        @Override public Builder setTitle(CharSequence title){
+            TextView t=new TextView(getContext());
+            int p=dp(getContext(),20);
+            t.setGravity(Gravity.CENTER);t.setText(title);t.setTextSize(20);
+            t.setTextColor(INK);t.setTypeface(Typeface.DEFAULT_BOLD);
+            t.setPadding(p,p,p,p/2);t.setAccessibilityHeading(true);
+            setCustomTitle(t);return this;
+        }
+        @Override public AlertDialog show(){
+            AlertDialog d=super.show();style(d);return d;
+        }
+    }
+    static void style(AlertDialog d){
+        Context c=d.getContext();
+        int gap=dp(c,6);
+        for(int id:new int[]{-1,-2,-3}){
+            Button b=d.getButton(id);
+            if(b==null||b.getVisibility()!=View.VISIBLE)continue;
+            boolean danger=b.getText().toString().matches("删除|移除|确认删除|放弃");
+            button(b,id==-1&&!danger);
+            if(danger)b.setTextColor(RED);
+            b.setMinWidth(0);b.setMinimumWidth(0);
+            if(b.getParent() instanceof LinearLayout bar && bar.getOrientation()==LinearLayout.HORIZONTAL){
+                bar.setClipChildren(false);bar.setClipToPadding(false);
+                bar.setPadding(2*gap,2*gap,2*gap,2*gap);
+                bar.getLayoutParams().height=ViewGroup.LayoutParams.WRAP_CONTENT;
+                b.setClipToOutline(false);
+                for(int i=0;i<bar.getChildCount();i++)if(!(bar.getChildAt(i) instanceof Button))bar.getChildAt(i).setVisibility(View.GONE);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
+                lp.setMargins(gap,0,gap,0);b.setLayoutParams(lp);
+            }
+        }
+        Window w=d.getWindow();
+        w.setBackgroundDrawable(new InsetDrawable(c.getDrawable(R.drawable.dialog_surface),dp(c,8)));
+        w.setLayout(Math.min(dp(c,354),w.getWindowManager().getCurrentWindowMetrics().getBounds().width()-dp(c,30)),-2);
+    }
+}

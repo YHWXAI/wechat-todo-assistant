@@ -64,6 +64,7 @@ public final class WeChatListener extends NotificationListenerService {
 
     @Override
     public void onNotificationPosted(StatusBarNotification posted) {
+        if(posted!=null && Utilities.capture(this,posted))return;
         App app = posted == null ? null : App.fromPackage(posted.getPackageName());
         if (app == null) {
             return;

@@ -7,7 +7,7 @@ record TaskCardSource(App app, String title) {
 
     static TaskCardSource from(TaskStore.Task task) {
         String conversation = task.source();
-        if (task.origin() == null && (TaskStore.MANUAL_SOURCE.equals(conversation) || TaskStore.CLIPBOARD_SOURCE.equals(conversation))) {
+        if (task.origin() == null && ("分享文字".equals(conversation) || TaskStore.MANUAL_SOURCE.equals(conversation) || TaskStore.CLIPBOARD_SOURCE.equals(conversation))) {
             return new TaskCardSource(null, conversation);
         }
         if (task.origin() != null) {
