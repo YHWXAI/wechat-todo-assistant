@@ -105,6 +105,53 @@ public final class Reminders extends BroadcastReceiver {
         if(a.canScheduleExactAlarms())try{a.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,p);return;}catch(SecurityException ignored){}
         a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,p);
     }
+    private static final long NEAR_DEADLINE_MS = 15 * 60_000L;
+
+    private static boolean xiaomiIdle(Context c) {
+        return PhoneGuide.current().name().equals("小米")
+                && c.getSystemService(android.os.PowerManager.class).isDeviceIdleMode();
+    }
+
+    private static boolean registerDue(Context c, long due, PendingIntent operation, boolean useAlarmClock) {
+        AlarmManager alarms = c.getSystemService(AlarmManager.class);
+        if (useAlarmClock && alarms.canScheduleExactAlarms()) {
+            // HyperOS can align ordinary exact alarms to an earlier or later wakeup while idle.
+            Intent open = new Intent(c, MainActivity.class).setAction(Intent.ACTION_MAIN)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent show = PendingIntent.getActivity(c, 42, open, PendingIntent.FLAG_IMMUTABLE);
+            try {
+                alarms.setAlarmClock(new AlarmManager.AlarmClockInfo(due, show), operation);
+                return true;
+            } catch (IllegalStateException | SecurityException unavailable) {
+                // Permission or system capacity can change between the check and registration.
+            }
+        }
+        register(c, due, operation);
+        return false;
+    }
+
+    private static synchronized void rearmEarly(Context c, long due) {
+        // A broadcast can already be in flight when its task is deleted or rescheduled.
+        var state = prefs(c);
+        String slot = Long.toString(due);
+        if (!state.getStringSet("slots", java.util.Set.of()).contains(slot)) return;
+        long remaining = due - System.currentTimeMillis();
+        if (remaining <= 0) {
+            scheduleNext(c);
+            return;
+        }
+
+        try {
+            var clockSlots = new java.util.HashSet<>(state.getStringSet("clockSlots", java.util.Set.of()));
+            boolean useClock = clockSlots.contains(slot) || (remaining <= NEAR_DEADLINE_MS && xiaomiIdle(c));
+            if (registerDue(c, due, alarm(c, due), useClock)) clockSlots.add(slot);
+            else clockSlots.remove(slot);
+            state.edit().putStringSet("clockSlots", clockSlots).apply();
+        } catch (IllegalStateException | SecurityException unavailable) {
+            reconcile(c, true);
+        }
+    }
+
     static void test(Context c){
         long at=System.currentTimeMillis()+10000;
         Intent i=new Intent(c,Reminders.class).setAction(TEST).putExtra("due",at);
@@ -121,6 +168,15 @@ public final class Reminders extends BroadcastReceiver {
         }
         if(Intent.ACTION_TIMEZONE_CHANGED.equals(action)||Intent.ACTION_TIME_CHANGED.equals(action))Utilities.resetTimes(c);
         if(Intent.ACTION_BOOT_COMPLETED.equals(action)||Intent.ACTION_MY_PACKAGE_REPLACED.equals(action))Suggestions.restore(c);
+        // Re-arm only a slot delivered early. System changes still rebuild the schedule.
+        if(FIRE.equals(action) && i.getData()!=null){
+            try {
+                long due=Long.parseLong(i.getData().getLastPathSegment());
+                if (due <= System.currentTimeMillis()) scheduleNext(c);
+                else rearmEarly(c, due);
+                return;
+            } catch(NumberFormatException ignored){ /* Legacy alarm, rebuild below. */ }
+        }
         reconcile(c,true);
     }
     static void scheduleNext(Context c){reconcile(c,false);}
@@ -150,16 +206,28 @@ public final class Reminders extends BroadcastReceiver {
         java.util.Set<String> next=new java.util.LinkedHashSet<>();
         // One wakeup per distinct timestamp. Bound the queue and refill on delivery.
         for(long at:times){if(next.size()==400)break;next.add(Long.toString(at));}
-        a.cancel(alarm(c,0));
+        if(force)a.cancel(alarm(c,0));
         for(String key:old)if(!next.contains(key))a.cancel(alarm(c,Long.parseLong(key)));
         boolean exact=a.canScheduleExactAlarms();
+        // A system alarm clock can briefly take HyperOS out of Doze. Keep using it for
+        // nearby deadlines until the current batch finishes, including messages arriving then.
+        var clockSlots = new java.util.HashSet<>(state.getStringSet("clockSlots", java.util.Set.of()));
+        clockSlots.retainAll(next);
+        boolean nearAlarmClock = exact && (xiaomiIdle(c) || !clockSlots.isEmpty());
         for(var it=next.iterator();it.hasNext();){
             String key=it.next();
             if(!force&&old.contains(key)&&state.getBoolean("exact",false)==exact)continue;
-            try{long at=Long.parseLong(key);register(c,at,alarm(c,at));}
+            try {
+                long at = Long.parseLong(key);
+                boolean useClock = clockSlots.contains(key) || (nearAlarmClock && at - now <= NEAR_DEADLINE_MS);
+                if (registerDue(c, at, alarm(c, at), useClock)) clockSlots.add(key);
+                else clockSlots.remove(key);
+            }
             catch(IllegalStateException | SecurityException e){it.remove();}
         }
-        state.edit().putInt("unregistered", times.size()-next.size()).putStringSet("slots",next).putBoolean("exact",exact).putString("history",history(c)).apply();
+        clockSlots.retainAll(next);
+        state.edit().putInt("unregistered", times.size()-next.size()).putStringSet("slots", next)
+                .putStringSet("clockSlots", clockSlots).putBoolean("exact", exact).putString("history", history(c)).apply();
         if(force)for(var t:Timers.list(c))Timers.schedule(c,t);
 
         due.forEach((item, nextItem) -> {
