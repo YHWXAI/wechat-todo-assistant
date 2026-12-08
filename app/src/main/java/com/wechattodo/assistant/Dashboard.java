@@ -13,7 +13,7 @@ import java.util.*;
 import java.util.function.Consumer;
 
 final class Dashboard {
-    private static final int INK=SoftSurface.INK, MUTED=0xff657169, RED=0xffb65033;
+    private static final int INK=SoftSurface.INK, MUTED=ThemeUi.MUTED_TEXT, RED=ThemeUi.RED;
     private final Activity a;
     private final ZoneId zone=ZoneId.systemDefault();
     private final LocalDate today=LocalDate.now(zone);
@@ -117,7 +117,7 @@ final class Dashboard {
         top.addView(progress(total==0?0:Math.round(100f*done/total)),dp(80),dp(80));
         stack(card,top,2);
         if(pending.isEmpty()){
-            TextView empty=text(lateToday>0?"今日剩余事项请在「已逾期待办」查看":done>0?"今天的待办已全部完成":"今天暂无待办",15,MUTED,false);
+            TextView empty=text(lateToday>0?"今日剩余事项请在「已超时待办」查看":done>0?"今天的待办已全部完成":"今天暂无待办",15,MUTED,false);
             empty.setGravity(Gravity.CENTER);card.addView(empty,new LinearLayout.LayoutParams(-1,0,1));
         }
         for(int i=0;i<Math.min(3,pending.size());i++){
@@ -162,7 +162,7 @@ final class Dashboard {
         lateCount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,32);
         bar.addView(lateCount);
         space(bar,10);
-        flex(bar,text("已逾期待办",16,INK,true));
+        flex(bar,text("已超时待办",16,INK,true));
         bar.setMinimumHeight(dp(66));
         bar.setOnClickListener(v->overdue.run());
         if(!late.isEmpty()){
@@ -345,7 +345,7 @@ final class Dashboard {
         LinearLayout box=row(true);pad(box,24,24);
         GradientDrawable bg=new GradientDrawable();bg.setCornerRadius(dp(24));bg.setColor(0xfff1f4ef);
         box.setBackground(bg);
-        TextView title=text("清理 "+n+" 项逾期待办？",20,INK,true);
+        TextView title=text("清理 "+n+" 项超时待办？",20,INK,true);
         title.setGravity(Gravity.CENTER);stack(box,title,0);
         TextView warning=text("将"+(n==2?"两":String.valueOf(n))+"项待办清理，无法恢复。",13,MUTED,false);
         warning.setGravity(Gravity.CENTER);stack(box,warning,4);
@@ -357,9 +357,9 @@ final class Dashboard {
         yes.setOnClickListener(v->{
             dialog.dismiss();
             List<Long> removed=TaskStore.deleteOverdue(TaskStore.get(a).getWritableDatabase(),snapshot,System.currentTimeMillis());
-            for(long id:removed)Reminders.dismiss(a,id);
+            for(long id:removed){PhotoStore.clear(a,"t"+id);Reminders.dismiss(a,id);}
             Reminders.scheduleNext(a);refresh.run();
-            Toast.makeText(a,"已清理 "+removed.size()+" 项逾期待办",Toast.LENGTH_SHORT).show();
+            Toast.makeText(a,"已清理 "+removed.size()+" 项超时待办",Toast.LENGTH_SHORT).show();
         });
         dialog.setContentView(box);dialog.show();
         Window w=dialog.getWindow();w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));

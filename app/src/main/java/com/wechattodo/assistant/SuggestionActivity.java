@@ -115,9 +115,9 @@ public final class SuggestionActivity extends Activity {
         var t=Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault());
         long days=t.toLocalDate().toEpochDay()-LocalDate.now().toEpochDay();
         String relative=days==0?"今天":days==1?"明天":days==2?"后天":"";
-        date.setText("建议提醒 · "+t.format(DateTimeFormatter.ofPattern(
-                t.getYear()==LocalDate.now().getYear()?"M月d日 · E":"yyyy年M月d日 · E",Locale.CHINA)));
-        clock.setText((relative.isEmpty()?"":relative+"  ")+t.format(DateTimeFormatter.ofPattern("HH:mm")));
+        date.setText(getString(R.string.suggested_day,t.format(DateTimeFormatter.ofPattern(
+                t.getYear()==LocalDate.now().getYear()?"M月d日 · E":"yyyy年M月d日 · E",Locale.CHINA))));
+        clock.setText(getString(R.string.suggested_clock,relative.isEmpty()?"":relative+"  ",t.format(DateTimeFormatter.ofPattern("HH:mm"))));
     }
     private void pick(){
         var now=ZonedDateTime.now();

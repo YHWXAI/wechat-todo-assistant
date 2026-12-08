@@ -62,19 +62,10 @@ final class TimeWheelDialog {
     }
 
     private NumberPicker wheel(int maximum, int value, int description) {
-        NumberPicker picker = new NumberPicker(activity);
-        picker.setMinValue(0);
-        picker.setMaxValue(maximum);
-        picker.setFormatter(number -> number < 10 ? "0" + number : Integer.toString(number));
-        picker.setValue(value);
-        picker.setWrapSelectorWheel(true);
-        picker.setDescendantFocusability(NumberPicker.FOCUS_BLOCK_DESCENDANTS);
-        picker.setSelectionDividerHeight(0);
-        picker.setTextColor(INK);
-        picker.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, TIME_TEXT_SP,
-                activity.getResources().getDisplayMetrics()));
-        picker.setContentDescription(activity.getString(description));
-        return picker;
+        float size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, TIME_TEXT_SP,
+                activity.getResources().getDisplayMetrics());
+        return ThemeUi.timeWheel(activity, maximum, value, activity.getString(description), size);
+
     }
 
     private int dp(int value) {

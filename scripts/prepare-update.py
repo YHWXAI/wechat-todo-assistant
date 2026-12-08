@@ -80,8 +80,15 @@ def prepare(apk, channel, mode):
         stage_update(signed, channel, apksigner, aapt, old_code, old_version)
 
 
+def require_release(aapt, signed):
+    info = subprocess.check_output([str(aapt), 'dump', 'badging', str(signed)], text=True)
+    if 'application-debuggable' in info:
+        raise ValueError('Refusing to publish a debuggable APK')
+
+
 def stage_update(signed, channel, apksigner, aapt, old_code, old_version):
     certificate(apksigner, signed)
+    require_release(aapt, signed)
     new_code, version = package_info(aapt, signed)
     if new_code <= old_code or tuple(map(int, version.split('.'))) <= tuple(map(int, old_version.split('.'))):
         raise ValueError('Both versionCode and versionName must increase before publishing')

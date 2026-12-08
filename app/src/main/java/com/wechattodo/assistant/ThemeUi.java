@@ -10,6 +10,7 @@ import android.widget.*;
 
 final class ThemeUi {
     static final int OLIVE=0xffabbb64, GREEN=0xff596727, INK=SoftSurface.INK, RED=0xffb65033;
+    static final int MUTED_TEXT = 0xff657169, BUTTON_RADIUS = 16, BUTTON_HEIGHT = 48;
     static int dp(Context c,int n){return Math.round(n*c.getResources().getDisplayMetrics().density);}
     // A 36 dp face inside a 48 dp touch target. Keep the visible edge on the page margin.
     static void addBack(LinearLayout header, String description, Runnable action) {
@@ -34,6 +35,24 @@ final class ThemeUi {
         header.addView(back, lp);
     }
 
+    static NumberPicker timeWheel(Context context, int maximum, int value, String label, float textPixels) {
+        NumberPicker picker = new NumberPicker(context);
+        picker.setMinValue(0);
+        picker.setMaxValue(maximum);
+        boolean twoDigits = maximum < 100;
+        if (twoDigits) {
+            picker.setFormatter(n -> n < 10 ? "0" + n : Integer.toString(n));
+            picker.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        }
+        picker.setValue(value);
+        picker.setWrapSelectorWheel(twoDigits);
+        picker.setSelectionDividerHeight(0);
+        picker.setTextColor(INK);
+        picker.setTextSize(textPixels);
+        picker.setContentDescription(label);
+        return picker;
+    }
+
     static void buttonSize(TextView v,int size){
         v.setTextSize(size);
         int minimum=dp(v.getContext(),size);
@@ -41,7 +60,7 @@ final class ThemeUi {
     }
 
     static void button(TextView v,boolean primary){
-        button(v,primary,16,48);
+        button(v,primary,BUTTON_RADIUS,BUTTON_HEIGHT);
     }
     static void button(TextView v,boolean primary,int corner,int height){
         Context c=v.getContext();

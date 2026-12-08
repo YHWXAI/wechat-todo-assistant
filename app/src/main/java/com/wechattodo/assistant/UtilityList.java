@@ -66,7 +66,7 @@ final class UtilityList {
         for(Item i:items){
             LinearLayout card=box(true);card.setBackground(new SoftSurface(card,21,false));card.setPadding(dp(18),dp(14),dp(18),dp(16));
             if(repeat){
-                stack(card,text(i.title(),17,true),0);
+                stack(card,text(i.title()+PhotoStore.badge(activity,"r"+i.id()),17,true),0);
                 card.setAlpha(i.enabled()?1f:.68f);
                 card.setOnClickListener(v->PlanActivity.open(activity,"repeat",i.id()));
                 card.setOnLongClickListener(v->{remove(i);return true;});

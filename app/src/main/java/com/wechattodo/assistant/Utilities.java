@@ -24,24 +24,41 @@ final class Utilities {
         for(var e:prefs(c).getAll().entrySet()){
             if(!e.getKey().startsWith(repeat?"r":"p"))continue;
             try{
-                JSONArray a=new JSONArray((String)e.getValue());
-                result.add(new Item(e.getKey(),a.getString(0),a.getString(1),a.getInt(2),a.getBoolean(3),a.getLong(4),a.getString(5)));
+                result.add(decode(e.getKey(), (String)e.getValue()));
             }catch(JSONException ignored){}
         }
         result.sort(repeat?Comparator.comparing(Item::enabled).reversed().thenComparingLong(Item::at):Comparator.comparingLong(Item::at).reversed());
         return result;
     }
     static int count(Context c,boolean repeat){return (int)list(c,repeat).stream().filter(Item::enabled).count();}
-    static void put(Context c,Item i){
-        JSONArray a=new JSONArray().put(i.title).put(i.detail).put(i.days).put(i.enabled).put(i.at).put(i.origin);
-        prefs(c).edit().putString(i.id,a.toString()).apply();
+    private static Item decode(String id, String raw) throws JSONException {
+        JSONArray a = new JSONArray(raw);
+        return new Item(id, a.getString(0), a.getString(1), a.getInt(2), a.getBoolean(3),
+                a.getLong(4), a.getString(5));
+    }
+    private static String encode(Item i) {
+        return new JSONArray().put(i.title).put(i.detail).put(i.days).put(i.enabled).put(i.at).put(i.origin).toString();
+    }
+    static synchronized boolean current(Context c, Item item) {
+        String raw = prefs(c).getString(item.id(), null);
+        try { return raw != null && item.equals(decode(item.id(), raw)); }
+        catch (JSONException invalid) { return false; }
+    }
+    static synchronized boolean advanceIfCurrent(Context c, Item old, Item next) {
+        if (!current(c, old)) return false;
+        put(c, next);
+        return true;
+    }
+    static synchronized void put(Context c,Item i){
+        prefs(c).edit().putString(i.id,encode(i)).apply();
         if(i.repeat()&&!i.enabled)c.getSystemService(NotificationManager.class).cancel(i.id,0);
     }
-    static void remove(Context c,Item i){
+    static synchronized void remove(Context c,Item i){
         prefs(c).edit().remove(i.id).apply();
+        PhotoStore.clear(c,"r"+i.id);
         c.getSystemService(NotificationManager.class).cancel(i.id,0);
     }
-    static void resetTimes(Context c){
+    static synchronized void resetTimes(Context c){
         for(Item i:list(c,true))if(i.enabled)put(c,i.advance(true,System.currentTimeMillis()));
     }
     static void notifyDue(Context c,Item i){

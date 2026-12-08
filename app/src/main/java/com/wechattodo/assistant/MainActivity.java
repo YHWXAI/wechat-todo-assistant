@@ -80,7 +80,7 @@ public final class MainActivity extends Activity {
         @Override
         public void onReceive(Context context, Intent intent) {
             if(resumed)Timers.alert(MainActivity.this);
-            showTasks();
+            refreshChangedTasks();
         }
     };
     private final OnBackInvokedCallback returnHome = this::goBack;
@@ -96,7 +96,10 @@ public final class MainActivity extends Activity {
     private Tab selectedTab = Tab.HOME;
     private LocalDate selectedDay;
     private boolean viewingOverdue;
-    private final Runnable refreshHome = this::showTasks;
+    private final Runnable refreshHome = this::refreshChangedTasks;
+    private final java.util.concurrent.ExecutorService reads =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private long renderGeneration;
 
     private long expandedTaskId = NO_EXPANDED_TASK;
     private boolean sortByDeadline;
@@ -272,16 +275,25 @@ public final class MainActivity extends Activity {
             sort.setStateDescription(sort.getText());
             expandedTaskId = NO_EXPANDED_TASK;
             taskScroll.scrollTo(0, 0);
-            reorderCards();
+            showTasks();
         });
         return sort;
     }
 
-    private void reorderCards() {
-        // Group boundaries change when switching sort modes. Reuse the existing rows.
-        Map<TaskStore.Task,TaskCardView> reusable=new HashMap<>();
-        for(TaskCardView card:taskCards) reusable.put(card.task(),card);
-        renderTasks(reusable);
+    // Background refreshes may finish after navigation, sorting or another edit.
+    private void refreshChangedTasks() {
+        if (!resumed || selectedTab == Tab.SETTINGS) return;
+        if (utilityPage()) { showTasks(); return; }
+        long generation = ++renderGeneration;
+        boolean byDeadline = sortByDeadline;
+        Tab tab = selectedTab;
+        reads.execute(() -> {
+            List<TaskStore.Task> rows = TaskStore.get(getApplicationContext()).list(byDeadline);
+            runOnUiThread(() -> {
+                if (resumed && !isDestroyed() && generation == renderGeneration && selectedTab == tab)
+                    renderTasks(rows);
+            });
+        });
     }
 
     private void dismissSort() {
@@ -330,6 +342,7 @@ public final class MainActivity extends Activity {
     private void showSetting(int index) {
         settingsIndex=index;
         if(index==2)refreshTimes();
+        if(index==1 || index==4)showPermissions();
         for(int i=0;i<settingsScreens.size();i++)
             settingsScreens.get(i).setVisibility(i==index?View.VISIBLE:View.GONE);
     }
@@ -369,15 +382,44 @@ public final class MainActivity extends Activity {
         return value;
     }
 
-    private TextView health;
-    private final java.util.Map<String,TextView> sounds=new java.util.LinkedHashMap<>();
-    private void reminderSettings(LinearLayout permissions){
-        health=label("",19,INK,true);health.setGravity(Gravity.CENTER);health.setOnClickListener(v->resolveReminderIssue());add(permissions,health,8);
-        LinearLayout sound=card();add(permissions,sound,16);
-        for(String id:new String[]{Reminders.CHANNEL,Reminders.REPEAT,Timers.CHANNEL}){
-            String title=id.equals(Reminders.CHANNEL)?"待办提醒":id.equals(Reminders.REPEAT)?"固定提醒":"倒计时结束";
-            sounds.put(id,settingRow(sound,title,R.drawable.ic_bell,"",()->openNotificationSettings(id)));
+    private TextView health, backgroundState, soundMode;
+    private final java.util.Map<TextView,String> sounds = new java.util.LinkedHashMap<>();
+
+    private void soundRows(LinearLayout page) {
+        LinearLayout sound = card();
+        add(page, sound, 16);
+        for (String id : new String[]{Reminders.CHANNEL, Reminders.REPEAT, Timers.CHANNEL}) {
+            String title = id.equals(Reminders.CHANNEL) ? "待办提醒" :
+                    id.equals(Reminders.REPEAT) ? "固定提醒" : "倒计时结束";
+            sounds.put(settingRow(sound, title, R.drawable.ic_bell, "",
+                    () -> openNotificationSettings(id)), id);
         }
+    }
+
+    private void openBackgroundSettings() {
+        openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", getPackageName(), null)));
+    }
+
+    private void reminderSettings(LinearLayout permissions) {
+        health = label("", 17, INK, true);
+        health.setGravity(Gravity.CENTER);
+        add(permissions, health, 8);
+
+        LinearLayout access = card();
+        add(permissions, access, 16);
+        reminderState = settingRow(access, "发送通知", R.drawable.ic_bell, "", () -> openNotificationSettings(null));
+        exactState = settingRow(access, "准时提醒", R.drawable.home_clock, "", () ->
+                openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        Uri.fromParts("package", getPackageName(), null))));
+        PhoneGuide phone = PhoneGuide.current();
+        backgroundState = settingRow(access, phone.name() + "后台设置", R.drawable.ic_shield, "",
+                this::openBackgroundSettings);
+        add(access, label(phone.steps(), 14, SUBTLE, false), 6);
+
+        soundMode = label("", 14, SUBTLE, false);
+        add(permissions, soundMode, 20);
+        soundRows(permissions);
         TextView test=label("测试提醒",16,INK,true);ThemeUi.button(test,true);add(permissions,test,22);
         test.setOnClickListener(v->new ThemeUi.Builder(this).setTitle("测试提醒").setMessage("10 秒后发送一条测试通知，可锁屏检查提示音和振动。")
             .setNegativeButton("取消",null).setPositiveButton("开始测试",(d,i)->{
@@ -401,12 +443,15 @@ public final class MainActivity extends Activity {
     private View createSettingsPage(){
         FrameLayout root=new FrameLayout(this);
         LinearLayout page=settingScreen(root,"设置");
-        LinearLayout permissions=settingScreen(root,"权限状态");
+        LinearLayout permissions=settingScreen(root,"提醒状态检查");
         LinearLayout times=settingScreen(root,"常用提醒时间");
         LinearLayout update=settingScreen(root,"应用更新");
+        LinearLayout ringtone = settingScreen(root,"提醒铃声");
+        add(ringtone,label("点击提醒类型，在系统中设置提示音和振动。",14,SUBTLE,false),12);
+        soundRows(ringtone);
         LinearLayout first=card();add(page,first,12);
-        permissionSummary=settingRow(first,"权限状态",R.drawable.ic_shield,"",()->showSetting(1));
-        settingRow(first,"提醒铃声",R.drawable.ic_bell,"",()->{if(Reminders.appEnabled(this))showSetting(1);else openNotificationSettings(null);});
+        permissionSummary=settingRow(first,"提醒状态检查",R.drawable.ic_shield,"",()->showSetting(1));
+        settingRow(first,"提醒铃声",R.drawable.ic_bell,"",()->showSetting(4));
         LinearLayout options=card();add(page,options,19);
         settingRow(options,"常用提醒时间",R.drawable.home_clock,"",()->showSetting(2));
         settingRow(options,"建议通知与横幅",R.drawable.ic_bell,"",()->openSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -416,14 +461,13 @@ public final class MainActivity extends Activity {
         LinearLayout last=card();add(page,last,19);
         settingRow(last,"应用更新",R.drawable.ic_update,"v"+BuildConfig.VERSION_NAME,()->showSetting(3));
 
-        settingRow(permissions,"权限开启引导",R.drawable.ic_shield,"",guide::open);
         reminderSettings(permissions);
-        LinearLayout access=card();add(permissions,access,12);
-        listenerState=settingRow(access,"通知读取",R.drawable.ic_chat,"",()->openSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
-        reminderState=settingRow(access,"允许通知",R.drawable.ic_bell,"",()->openNotificationSettings(null));
-        exactState=settingRow(access,"准时提醒",R.drawable.home_clock,"",()->openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                Uri.fromParts("package",getPackageName(),null))));
-        add(permissions,label("通知读取用于识别聊天待办和短信中的快递取件信息。允许通知后才能收到提醒。开启准时提醒可减少延迟。点击对应权限可前往系统设置。",14,SUBTLE,false),22);
+        LinearLayout optional = card();
+        add(permissions, optional, 12);
+        settingRow(optional, "重新查看引导", R.drawable.ic_shield, "", guide::open);
+        listenerState = settingRow(optional, "读取通知（可选）", R.drawable.ic_chat, "",
+                () -> openSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        add(optional, label("用于识别聊天待办和快递取件码，不影响手动添加的提醒。",14,SUBTLE,false),6);
         add(times,label("消息没有说具体几点时，助手会参考以下时间。你可以在添加待办前调整。",14,SUBTLE,false),12);
         LinearLayout slots=card();add(times,slots,18);
         for(var slot:SuggestionPolicy.Slot.COMMON){
@@ -484,6 +528,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request,result,data);
         if(request==PermissionGuide.REQUEST){guide.returned();return;}
         if(request!=710||result!=RESULT_OK||data==null)return;
+        taskCards.clear();
         String route=data.getStringExtra("route");
         if(route!=null&&route.startsWith("new:"))create(Tab.valueOf(route.substring(4)));
         else if("add".equals(route))createHere();
@@ -521,7 +566,7 @@ public final class MainActivity extends Activity {
             showPermissions();
             return;
         }
-        String title = overdue ? "已逾期" : day != null ? day.format(java.time.format.DateTimeFormatter.ofPattern("yyyy年M月d日"))
+        String title = overdue ? "已超时" : day != null ? day.format(java.time.format.DateTimeFormatter.ofPattern("yyyy年M月d日"))
                 : utilityPage()?getString(tab.label):getString(tab == Tab.DAILY ? R.string.daily_tasks : tab == Tab.WORK ? R.string.work_tasks : R.string.app_name);
         taskTitle.setText(title);
         taskHeader.getChildAt(0).setVisibility(View.VISIBLE);
@@ -583,6 +628,7 @@ public final class MainActivity extends Activity {
         if (!dashboard()) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(returnHome);
         }
+        reads.shutdownNow();
         guide.destroy();
         super.onDestroy();
     }
@@ -723,10 +769,32 @@ public final class MainActivity extends Activity {
         boolean reminders = Reminders.appEnabled(this);
         boolean exact=getSystemService(AlarmManager.class).canScheduleExactAlarms();
         String warning=Reminders.issue(this).message();
-        health.setText(warning.isEmpty()?"提醒设置正常":warning);
-        health.setTextColor(warning.isEmpty()?GREEN:ThemeUi.RED);
-        sounds.forEach((id,label)->{String value=reminders?Reminders.sound(this,id):"请先允许通知";label.setText(value);label.setTextColor(!reminders||value.equals("静音")||value.equals("未开启")?ThemeUi.RED:GREEN);});
-        permissionSummary.setText(listener && reminders && exact && warning.isEmpty() ? "全部开启" : "查看权限");
+        health.setText(warning.isEmpty() ? "请核对后台设置并测试提醒" : warning);
+        health.setTextColor(warning.isEmpty() ? INK : ThemeUi.RED);
+        health.setOnClickListener(warning.isEmpty() ? null : v -> resolveReminderIssue());
+        health.setClickable(!warning.isEmpty());
+        boolean restricted = Reminders.backgroundRestricted(this);
+        backgroundState.setText(restricted ? "受限制" : "手动核对");
+        backgroundState.setTextColor(restricted ? ThemeUi.RED : GREEN);
+        String mode = switch (getSystemService(android.media.AudioManager.class).getRingerMode()) {
+            case android.media.AudioManager.RINGER_MODE_SILENT -> "静音";
+            case android.media.AudioManager.RINGER_MODE_VIBRATE -> "振动";
+            default -> "响铃";
+        };
+        int filter = getSystemService(NotificationManager.class).getCurrentInterruptionFilter();
+        boolean quiet = filter == NotificationManager.INTERRUPTION_FILTER_NONE
+                || filter == NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                || filter == NotificationManager.INTERRUPTION_FILTER_ALARMS;
+        soundMode.setText("当前为" + mode + "模式" + (quiet ? "，已开启勿扰" : "") + "。实际提示遵循系统设置。");
+        sounds.forEach((label,id) -> {
+            String value = reminders ? Reminders.sound(this,id) : "先开启通知";
+            label.setText(value);
+            label.setTextColor(!reminders || value.equals("静音") || value.equals("未开启") ? ThemeUi.RED : GREEN);
+        });
+        permissionSummary.setText(warning.isEmpty() ? "查看" : "需检查");
+        permissionSummary.setTextColor(warning.isEmpty() ? GREEN : ThemeUi.RED);
+        reminderState.setTextColor(reminders ? GREEN : ThemeUi.RED);
+        exactState.setTextColor(exact ? GREEN : ThemeUi.RED);
         listenerState.setText(listener?R.string.enabled:R.string.disabled);
         reminderState.setText(reminders?R.string.enabled:R.string.disabled);
         exactState.setText(exact?R.string.enabled:R.string.disabled);
@@ -743,7 +811,8 @@ public final class MainActivity extends Activity {
             case APP, CHANNEL -> openNotificationSettings(issue.channel());
             case EXACT -> openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                     Uri.fromParts("package", getPackageName(), null)));
-            case NONE -> { showPermissions(); showTasks(); }
+            case BACKGROUND -> openBackgroundSettings();
+            case NONE -> { Reminders.scheduleNext(this); showPermissions(); showTasks(); }
         }
     }
 
@@ -759,15 +828,20 @@ public final class MainActivity extends Activity {
     private void openSettings(Intent intent) {
         try {
             startActivity(intent);
-        } catch (ActivityNotFoundException unavailable) {
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
             Toast.makeText(this, "请在系统设置中手动开启权限", Toast.LENGTH_LONG).show();
         }
     }
 
-    private void showTasks() { renderTasks(Map.of()); }
-
-    private void renderTasks(Map<TaskStore.Task,TaskCardView> reusable) {
+    private void showTasks() {
+        renderGeneration++;
         if (selectedTab == Tab.SETTINGS) return;
+        renderTasks(utilityPage() ? List.of() : TaskStore.get(this).list(sortByDeadline));
+    }
+
+    private void renderTasks(List<TaskStore.Task> visible) {
+        Map<TaskStore.Task,TaskCardView> reusable = new HashMap<>();
+        for (TaskCardView card : taskCards) reusable.put(card.task(), card);
         TransitionManager.endTransitions(taskList);
         taskList.removeAllViews();
         taskCards.clear();
@@ -784,7 +858,6 @@ public final class MainActivity extends Activity {
             showCount(n,n+(repeat?" 项已开启":" 件待取"));
             return;
         }
-        List<TaskStore.Task> visible = TaskStore.get(this).list(sortByDeadline);
         long now=System.currentTimeMillis();
         if (resumed) {
             long next=LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
@@ -882,6 +955,7 @@ public final class MainActivity extends Activity {
             if(card==null)card=taskCard(task,mode);
             else{
                 ((LinearLayout)card.getParent()).removeView(card);
+                card.closeSwipe();
                 card.setMode(mode);
             }
             card.setClockOnly(clockOnly);
@@ -997,16 +1071,7 @@ public final class MainActivity extends Activity {
     }
 
     private void editTask(TaskStore.Task task) {
-        if(task.title()!=null){
-            NotesActivity.open(this,task.body(),task.title(),task.source(),0,task);
-            return;
-        }
-        new ManualTaskDialog(this).edit(task, entry -> {
-            if (TaskStore.get(this).edit(task.id(), entry.body(), entry.due())) {
-                afterTaskChanged(task.id());
-                Toast.makeText(this, R.string.edit_task_saved, Toast.LENGTH_SHORT).show();
-            }
-        });
+        NotesActivity.open(this,task.body(),task.title(),task.source(),0,task);
     }
 
     private void confirmDelete(TaskStore.Task task) {
@@ -1015,6 +1080,7 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("取消", null)
                 .setPositiveButton("删除", (dialog, which) -> {
                     TaskStore.get(this).delete(task.id());
+                    PhotoStore.clear(this,"t"+task.id());
                     afterTaskChanged(task.id());
                 })
                 .show();

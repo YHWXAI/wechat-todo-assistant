@@ -5,7 +5,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
 final class TaskGroups {
-    static final String LATE="已逾期";
+    static final String LATE="已超时";
     private static final DateTimeFormatter CLOCK=DateTimeFormatter.ofPattern("HH:mm",Locale.ROOT);
     private static final DateTimeFormatter DATE=DateTimeFormatter.ofPattern("M月d日",Locale.CHINA);
     private static final DateTimeFormatter YEAR=DateTimeFormatter.ofPattern("yyyy年M月d日",Locale.CHINA);

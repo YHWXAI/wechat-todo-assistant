@@ -83,7 +83,7 @@ public final class MonitoringActivity extends Activity {
     }
 
     private void updateManage(App app, Button manage) {
-        manage.setText(groups(app).size()+" 个群聊　›");
+        manage.setText(getString(R.string.managed_group_count,groups(app).size()));
         manage.setContentDescription(app.label + " · " + manage.getText());
     }
 

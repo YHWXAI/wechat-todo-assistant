@@ -1,5 +1,7 @@
 package com.wechattodo.assistant;
 
+import static com.wechattodo.assistant.SpokenNumber.number;
+
 import java.text.Normalizer;
 import java.time.DateTimeException;
 import java.time.DayOfWeek;
@@ -1060,6 +1062,23 @@ final class TaskRules {
                 || YEAR_END.matcher(text).find() || DAY_OF_MONTH.matcher(text).find();
     }
 
+    static boolean voiceClock(String text) { return TIME.matcher(text).find(); }
+
+    static LocalTime voiceTime(String text,ZonedDateTime now) {
+        if(!voiceClock(text))return null;
+        try{return dateTimeFrom(now.toLocalDate(),text,null).toLocalTime();}
+        catch(DateTimeException|NumberFormatException invalid){return null;}
+    }
+
+    static String voiceAction(String text) {
+        String s=text;
+        for(Pattern p:new Pattern[]{DURATION,CHINESE_DATE,RELATIVE,WEEKDAY,TIME}){
+            Matcher m=p.matcher(s);
+            if(m.lookingAt())s=s.substring(m.end()).replaceFirst("^[，,\\s]+","");
+        }
+        return s;
+    }
+
     static boolean precise(String text) {
         return TIME.matcher(text).find() || durationIn(text) != null;
     }
@@ -1200,33 +1219,6 @@ final class TaskRules {
             }
         }
         return date.atTime(hour, minute).minusMinutes(offset);
-    }
-
-    private static int number(String value) {
-        if (value.matches("[0-9]+")) {
-            return Integer.parseInt(value);
-        }
-        int ten = value.indexOf('十');
-        if (ten >= 0 && value.length() <= 3 && ten <= 1 && value.length() - ten <= 2) {
-            int tens = ten == 0 ? 1 : digit(value.charAt(0));
-            int ones = ten + 1 == value.length() ? 0 : digit(value.charAt(ten + 1));
-            return tens * 10 + ones;
-        }
-        if (value.length() == 2 && (value.charAt(0) == '零' || value.charAt(0) == '〇')) {
-            return digit(value.charAt(1));
-        }
-        if (value.length() == 1) {
-            return digit(value.charAt(0));
-        }
-        throw new NumberFormatException();
-    }
-
-    private static int digit(char value) {
-        int digit = "零一二三四五六七八九".indexOf(value);
-        if (value == '两') return 2;
-        if (value == '〇') return 0;
-        if (digit < 0) throw new NumberFormatException();
-        return digit;
     }
 
     private static String normalize(String text) {

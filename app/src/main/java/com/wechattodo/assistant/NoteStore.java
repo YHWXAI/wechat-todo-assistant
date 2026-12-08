@@ -7,12 +7,44 @@ import java.util.*;
 
 final class NoteStore extends SQLiteOpenHelper {
     record Note(long id,String title,String body,String category,boolean pinned,long created){}
-    NoteStore(Context c){super(c,"notes.db",null,2);}
-    public void onCreate(SQLiteDatabase db){
-        categories(db);
-        db.execSQL("CREATE TABLE notes(id INTEGER PRIMARY KEY,title TEXT,body TEXT,category TEXT,pinned INTEGER,created INTEGER,edited INTEGER)");
+    private static final String KEY = "hedge.notes.v1";
+    private NoteCipher cipher;
+    NoteStore(Context c){super(c,"notes.db",null,3);}
+    @Override public void onOpen(SQLiteDatabase db) {
+        cipher = NoteCipher.open(KEY, false);
     }
-    public void onUpgrade(SQLiteDatabase db,int old,int next){if(old<2)categories(db);}
+    public void onCreate(SQLiteDatabase db){
+        NoteCipher.open(KEY, true);
+        categories(db);
+        db.execSQL("CREATE TABLE notes(id INTEGER PRIMARY KEY,title BLOB,body BLOB,category TEXT,pinned INTEGER,created INTEGER,edited INTEGER)");
+    }
+    public void onUpgrade(SQLiteDatabase db,int old,int next){
+        if(old<2)categories(db);
+        // SQLiteOpenHelper commits the schema version only after all rows succeed.
+        if(old<3)migrate(db, NoteCipher.open(KEY, true));
+    }
+
+    static void migrate(SQLiteDatabase db, NoteCipher cipher) {
+        List<Long> ids = new ArrayList<>();
+        try (Cursor rows = db.rawQuery("SELECT id FROM notes", null)) {
+            while (rows.moveToNext()) ids.add(rows.getLong(0));
+        }
+        for (long id : ids) {
+            String[] args = {Long.toString(id)};
+            ContentValues values = new ContentValues();
+            try (Cursor row = db.rawQuery("SELECT title,body FROM notes WHERE id=?", args)) {
+                if (!row.moveToFirst()) throw new IllegalStateException("Missing note");
+                for (int i = 0; i < 2; i++) {
+                    String field = row.getColumnName(i);
+                    String plain = row.isNull(i) ? "" : row.getString(i);
+                    byte[] data = cipher.seal(id, field, plain);
+                    if (!plain.equals(cipher.read(id, field, data))) throw new IllegalStateException("Migration mismatch");
+                    values.put(field, data);
+                }
+            }
+            if (db.update("notes", values, "id=?", args) != 1) throw new IllegalStateException("Migration failed");
+        }
+    }
     private void categories(SQLiteDatabase db){
         db.execSQL("CREATE TABLE categories(name TEXT PRIMARY KEY,kind TEXT,position INTEGER)");
         db.execSQL("INSERT INTO categories VALUES('工作','工作',1),('生活','生活',2),('灵感','灵感',3)");
@@ -46,16 +78,30 @@ final class NoteStore extends SQLiteOpenHelper {
     List<Note> list(){
         List<Note> out=new ArrayList<>();
         try(Cursor c=getReadableDatabase().query("notes",null,null,null,null,null,"pinned DESC,edited DESC")){
-            while(c.moveToNext())out.add(new Note(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getLong(5)));
+            while(c.moveToNext())out.add(new Note(c.getLong(0),cipher.read(c.getLong(0),"title",c.getBlob(1)),cipher.read(c.getLong(0),"body",c.getBlob(2)),c.getString(3),c.getInt(4)==1,c.getLong(5)));
         }
         return out;
     }
-    void save(Note n){
+    long save(Note n){
         ContentValues v=new ContentValues();
-        v.put("title",n.title());v.put("body",n.body());v.put("category",n.category());
+        v.put("category",n.category());
         v.put("pinned",n.pinned());v.put("edited",System.currentTimeMillis());
-        if(n.id()==0){v.put("created",System.currentTimeMillis());getWritableDatabase().insertOrThrow("notes",null,v);}
-        else getWritableDatabase().update("notes",v,"id=?",new String[]{""+n.id()});
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            long id = n.id();
+            if (id == 0) {
+                v.put("created", System.currentTimeMillis());
+                id = db.insertOrThrow("notes", null, v);
+            }
+            v.put("title", cipher.seal(id, "title", n.title()));
+            v.put("body", cipher.seal(id, "body", n.body()));
+            if (db.update("notes", v, "id=?", new String[]{Long.toString(id)}) != 1)
+                throw new IllegalStateException("Note no longer exists");
+            db.setTransactionSuccessful();return id;
+        } finally {
+            db.endTransaction();
+        }
     }
     void delete(long id){getWritableDatabase().delete("notes","id=?",new String[]{""+id});}
 }

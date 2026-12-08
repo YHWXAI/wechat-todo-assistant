@@ -27,7 +27,7 @@ final class TaskTime {
         long delta = due - now;
         if (delta > 0) return "剩余 " + duration((delta - 1) / MINUTE + 1);
         long minutesLate = -delta / MINUTE;
-        return minutesLate == 0 ? "已到期" : "已逾期 " + duration(minutesLate);
+        return minutesLate == 0 ? "已到期" : "已超时 " + duration(minutesLate);
     }
 
     static long nextChange(long due, long now) {

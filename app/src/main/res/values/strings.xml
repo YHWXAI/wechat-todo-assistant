@@ -64,4 +64,11 @@
     </style>
     <string name="notes">笔记</string>
     <string name="timer">倒计时</string>
+    <string name="managed_group_count">%1$d 个群聊\u3000›</string>
+    <string name="note_category_label">" %1$s\u0020\u0020﹀ "</string>
+    <string name="timer_end_preview">结束时间\u3000\u3000\u0020%1$s\u0020\u0020›</string>
+    <string name="timer_end_label">结束时间\u0020\u0020%1$s</string>
+    <string name="timer_row_duration">%1$s%2$s\u0020\u0020\u0020›</string>
+    <string name="suggested_day">建议提醒 · %1$s</string>
+    <string name="suggested_clock">%1$s%2$s</string>
 </resources>

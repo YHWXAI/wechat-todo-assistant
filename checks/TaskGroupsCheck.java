@@ -10,8 +10,8 @@ public final class TaskGroupsCheck {
     }
     public static void main(String[] args){
         long now=at("2026-12-30T23:58");
-        expect("已逾期",TaskGroups.group(now-1,now,ZONE));
-        expect("已逾期",TaskGroups.group(now,now,ZONE));
+        expect("已超时",TaskGroups.group(now-1,now,ZONE));
+        expect("已超时",TaskGroups.group(now,now,ZONE));
         expect("今天",TaskGroups.group(now+1,now,ZONE));
         expect("明天",TaskGroups.group(at("2026-12-31T00:01"),now,ZONE));
         expect("今天",TaskGroups.group(at("2026-12-31T00:01"),at("2026-12-31T00:00"),ZONE));
@@ -19,7 +19,7 @@ public final class TaskGroupsCheck {
         expect("12月30日",TaskGroups.group(now,at("2026-12-01T00:00"),ZONE));
         expect("未设时间",TaskGroups.group(null,now,ZONE));
         expect("07:05",TaskGroups.clock(at("2026-12-31T07:05"),ZONE));
-        expect("已逾期  2 项",TaskGroups.heading(TaskGroups.LATE,2));
+        expect("已超时  2 项",TaskGroups.heading(TaskGroups.LATE,2));
         expect("今天  4 项",TaskGroups.heading("今天",4));
         if(TaskGroups.overdue(false,null,now))throw new AssertionError("undated");
         if(TaskGroups.overdue(true,now-1,now))throw new AssertionError("completed");

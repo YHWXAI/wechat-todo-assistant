@@ -45,6 +45,7 @@ final class TaskCardView extends FrameLayout {
     private final FrameLayout iconTile;
     private final TextView preview;
     private final TextView body;
+    private android.view.View photos;
     private final TextView deadline;
     private final TextView countdown;
     private final LinearLayout schedule;
@@ -83,7 +84,7 @@ final class TaskCardView extends FrameLayout {
         addSwipeAction(R.string.task_card_delete, delete, 0xffe56661, true);
         swipeActions.setVisibility(INVISIBLE);
         swipeActions.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        addView(swipeActions, new FrameLayout.LayoutParams(swipeWidth, LayoutParams.MATCH_PARENT, Gravity.RIGHT));
+        addView(swipeActions, new FrameLayout.LayoutParams(swipeWidth, LayoutParams.MATCH_PARENT, getLayoutDirection()==LAYOUT_DIRECTION_RTL ? Gravity.START : Gravity.END));
 
         content = column();
         content.setDuplicateParentStateEnabled(true);
@@ -125,7 +126,7 @@ final class TaskCardView extends FrameLayout {
         copyParams.setMarginStart(dp(10));
         copyParams.setMarginEnd(dp(8));
         header.addView(copy, copyParams);
-        sender = text(source.title(), 12, MUTED, false);
+        sender = text(source.title()+PhotoStore.badge(context,"t"+task.id()), 12, MUTED, false);
         sender.setSingleLine(true);
         sender.setEllipsize(TextUtils.TruncateAt.END);
         sender.setTextAlignment(TEXT_ALIGNMENT_VIEW_START);
@@ -164,6 +165,7 @@ final class TaskCardView extends FrameLayout {
             body.setPaintFlags(body.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         }
         addBelow(content, body, 10);
+
         schedule = new LinearLayout(context);
         schedule.setGravity(Gravity.CENTER_VERTICAL);
         fullDeadline = text("", 14, MUTED, false);
@@ -208,6 +210,10 @@ final class TaskCardView extends FrameLayout {
         iconTile.setLayoutParams(iconParams);
         preview.setVisibility(expanded ? GONE : VISIBLE);
         body.setVisibility(expanded ? VISIBLE : GONE);
+        if(expanded&&!PhotoStore.ids(getContext(),"t"+task.id()).isEmpty()){
+            photos=new Photos().strip((android.app.Activity)getContext(),"t"+task.id(),null);
+            content.addView(photos,content.indexOfChild(body)+1,new LinearLayout.LayoutParams(-1,-2));
+        }else if(photos!=null){content.removeView(photos);photos=null;}
         deadline.setVisibility(expanded ? GONE : VISIBLE);
         countdown.setVisibility(expanded ? GONE : VISIBLE);
         schedule.setVisibility(expanded ? VISIBLE : GONE);
@@ -222,7 +228,9 @@ final class TaskCardView extends FrameLayout {
             downX = event.getX();
             downY = event.getY();
             initialOffset = content.getTranslationX();
-            trackingSwipe = true;
+            // Horizontal gestures inside the attachment strip scroll images, not task actions.
+            trackingSwipe = photos==null || downY<content.getTop()+photos.getTop()
+                    || downY>content.getTop()+photos.getBottom();
         } else if (type == MotionEvent.ACTION_MOVE && event.getPointerCount() == 1) {
             float dx = event.getX() - downX;
             float dy = Math.abs(event.getY() - downY);

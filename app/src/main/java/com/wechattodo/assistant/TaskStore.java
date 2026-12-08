@@ -188,7 +188,7 @@ final class TaskStore extends SQLiteOpenHelper {
         return false;
     }
 
-    void importTask(long id,String source,String title,String body,Long due,TaskCategory category){
+    long importTask(long id,String source,String title,String body,Long due,TaskCategory category){
         ContentValues v=new ContentValues();
         v.put("title",title);
         v.put("body",body);
@@ -197,7 +197,7 @@ final class TaskStore extends SQLiteOpenHelper {
         SQLiteDatabase db=getWritableDatabase();
         if(id==0){
             v.put("source",source);
-            db.insertOrThrow("tasks",null,v);
+            return db.insertOrThrow("tasks",null,v);
         }else{
             db.beginTransaction();
             try(Cursor c=db.query("tasks",COLUMNS,"_id=?",args(id),null,null,null)){
@@ -206,7 +206,7 @@ final class TaskStore extends SQLiteOpenHelper {
                 if(!Objects.equals(old.due(),due))v.put("reminded",0);
                 if(old.originalBody()==null)v.put("original_body",old.body());
                 db.update("tasks",v,"_id=?",args(id));
-                db.setTransactionSuccessful();
+                db.setTransactionSuccessful();return id;
             }finally{db.endTransaction();}
         }
     }
@@ -261,8 +261,23 @@ final class TaskStore extends SQLiteOpenHelper {
         setFlag(id, "done");
     }
 
-    void markReminded(long id) {
-        setFlag(id, "reminded");
+    boolean markReminded(Task task) {
+        return markSubmitted(getWritableDatabase(), task);
+    }
+
+    static boolean markSubmitted(SQLiteDatabase db, Task task) {
+        ContentValues values = new ContentValues();
+        values.put("reminded", 1);
+        return db.update("tasks", values, PENDING + " AND _id=? AND due=?",
+                new String[]{Long.toString(task.id()), String.valueOf(task.due())}) == 1;
+    }
+
+    Task pendingAt(long id, long due) {
+        try (Cursor cursor = getReadableDatabase().query("tasks", COLUMNS,
+                PENDING + " AND _id=? AND due=?", new String[]{Long.toString(id), Long.toString(due)},
+                null, null, null)) {
+            return cursor.moveToFirst() ? read(cursor) : null;
+        }
     }
 
     private void setFlag(long id, String column) {
@@ -282,8 +297,10 @@ final class TaskStore extends SQLiteOpenHelper {
         try {
             for (Task task : snapshot) {
                 if (!TaskGroups.overdue(task.done(),task.due(),now)) continue;
-                int count = db.delete("tasks", "_id=? AND due=? AND body=? AND done=0 AND withdrawn=0",
-                        new String[]{Long.toString(task.id()), Long.toString(task.due()), task.body()});
+                int count = db.delete("tasks", "_id=? AND due=? AND body=? AND done=0 AND withdrawn=0"
+                        + " AND title IS ? AND manual_category IS ?",
+                        new String[]{Long.toString(task.id()), Long.toString(task.due()), task.body(),
+                                task.title(), task.manualCategory() == null ? null : task.manualCategory().name()});
                 if (count == 1) removed.add(task.id());
             }
             db.setTransactionSuccessful();

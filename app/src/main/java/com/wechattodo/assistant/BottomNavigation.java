@@ -92,6 +92,13 @@ final class BottomNavigation extends FrameLayout {
         android.widget.PopupWindow popup=new android.widget.PopupWindow(menu,dp(188),LayoutParams.WRAP_CONTENT,true);
         GradientDrawable bg=new GradientDrawable();bg.setColor(0xfff5f8f5);bg.setCornerRadius(dp(22));
         popup.setBackgroundDrawable(bg);popup.setElevation(dp(12));popup.setOutsideTouchable(true);
+        TextView voice=new TextView(c);voice.setText("语音新建");voice.setTextColor(ThemeUi.GREEN);
+        voice.setTextSize(17);voice.setTypeface(Typeface.DEFAULT_BOLD);voice.setGravity(Gravity.CENTER_VERTICAL);
+        voice.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_voice,0,0,0);
+        voice.setCompoundDrawablePadding(dp(16));voice.setPadding(dp(17),0,0,0);
+        voice.setOnClickListener(v->{popup.dismiss();((android.app.Activity)c).startActivityForResult(
+                new android.content.Intent(c,VoiceActivity.class),710);});
+        menu.addView(voice,-1,dp(54));
         for(Tab t:new Tab[]{Tab.DAILY,Tab.WORK,Tab.REPEAT,Tab.TIMER,Tab.NOTES}){
             TextView v=new TextView(c);v.setText(t==Tab.DAILY?"日常待办":t==Tab.WORK?"工作待办":c.getString(t.label));
             v.setTextSize(17);v.setTextColor(ThemeUi.INK);v.setTypeface(Typeface.DEFAULT_BOLD);v.setGravity(Gravity.CENTER_VERTICAL);
@@ -102,7 +109,7 @@ final class BottomNavigation extends FrameLayout {
         }
         int[] pos=new int[2];add.getLocationInWindow(pos);add.setRotation(45);
         popup.setOnDismissListener(()->add.setRotation(0));
-        popup.showAtLocation(this,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,Math.max(dp(8),pos[1]-dp(306)));
+        popup.showAtLocation(this,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,Math.max(dp(8),pos[1]-dp(360)));
     }
     private void center(View v,int size) {
         LayoutParams lp=new LayoutParams(dp(size),dp(size),Gravity.TOP|Gravity.CENTER_HORIZONTAL);

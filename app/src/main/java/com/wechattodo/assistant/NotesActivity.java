@@ -26,6 +26,7 @@ public final class NotesActivity extends Activity {
         String title="",body="",source="",category;
         long id,time;
         boolean task,pinned,dirty;
+        final Photos photos=new Photos();
         Long due;
     }
     static final class State {
@@ -37,6 +38,30 @@ public final class NotesActivity extends Activity {
     State state;
     NoteStore store;
     NoteLock lock;
+    private final java.util.concurrent.ExecutorService storage =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private int openGeneration;
+    private boolean stopped, opening;
+    private List<Note> loadedNotes = List.of();
+    private boolean saveNote(Note note) {
+        try {
+            store.save(note);
+            return true;
+        } catch (RuntimeException error) {
+            Toast.makeText(this,"笔记未保存，请稍后重试",Toast.LENGTH_LONG).show();
+            return false;
+        }
+    }
+    private void reloadNotes() {
+        try {
+            loadedNotes = store.list();
+            rows();
+        } catch (RuntimeException error) {
+            loadedNotes = List.of();
+            items.removeAllViews();
+            Toast.makeText(this,"笔记读取失败，未覆盖原记录",Toast.LENGTH_LONG).show();
+        }
+    }
     LinearLayout page,items;
     boolean granted,waiting;
     AlertDialog modal;
@@ -46,7 +71,7 @@ public final class NotesActivity extends Activity {
     static final Map<String,Draft> incoming=new HashMap<>();
     static void open(Activity a,String body,String subject,String source,long time,TaskStore.Task task){
         Draft d=new Draft();d.body=body;d.source=source;d.time=time;
-        d.title=task==null?new ImportText(body,subject).title():task.title();
+        d.title=task==null?new ImportText(body,subject).title():Objects.toString(task.title(),"");
         if(task!=null){d.id=task.id();d.task=true;d.due=task.due();d.category=task.category()==TaskCategory.WORK?"工作":"日常";}
         String key=UUID.randomUUID().toString();incoming.put(key,d);
         a.startActivityForResult(new Intent(a,NotesActivity.class).putExtra("draft",key),710);
@@ -97,6 +122,7 @@ public final class NotesActivity extends Activity {
                     String day=getIntent().getStringExtra("day");
                     if(day!=null)d.due=LocalDate.parse(day).atTime(18,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
                 }
+                if(getIntent().hasExtra("speech"))applyVoice(d,VoiceActivity.read(getIntent()));
             }
         }
         LinearLayout root=box(false);root.setBackgroundColor(SoftSurface.BG);
@@ -111,7 +137,7 @@ public final class NotesActivity extends Activity {
             if(t==Tab.NOTES){if(state.draft!=null)discard(()->{state.draft=null;enter();});return;}
             discard(()->route(t.name()));
         },()->{if(granted&&state.draft==null){state.draft=new Draft();editor();}});
-        nav.longAdd(()->nav.choose(t->{if(t==Tab.NOTES){state.draft=new Draft();editor();}else route("new:"+t.name());}));
+        nav.longAdd(()->nav.choose(t->{if(t==Tab.NOTES){discard(()->{state.draft=new Draft();enter();});}else route("new:"+t.name());}));
         nav.enabled(false);
         nav.select(Tab.NOTES);root.addView(nav,M,nav.heightWithInset(0));setContentView(root);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0,this::back);
@@ -120,7 +146,7 @@ public final class NotesActivity extends Activity {
     void route(String s){setResult(RESULT_OK,new Intent().putExtra("route",s));finish();}
     void discard(Runnable next){
         if(state.draft==null||!state.draft.dirty){next.run();return;}
-        modal=new Builder(this).setTitle("放弃未保存的修改？").setNegativeButton("继续编辑",null).setPositiveButton("放弃",(d,i)->next.run()).show();
+        modal=new Builder(this).setTitle("放弃未保存的修改？").setNegativeButton("继续编辑",null).setPositiveButton("放弃",(d,i)->{state.draft.photos.close(this);next.run();}).show();
     }
     void back(){
         if(!granted||state.draft==null||state.draft.task){discard(this::finish);return;}
@@ -132,22 +158,43 @@ public final class NotesActivity extends Activity {
         waiting=true;
         Runnable ok=()->{
             if(isFinishing()||isDestroyed())return;
-            waiting=false;granted=true;
-            if(lock.enabled())getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            if(state.draft==null){list();page.post(this::readClip);}else editor();
+            if (stopped) { waiting = false; return; }
+            opening = true;
+            int generation = ++openGeneration;
+            storage.execute(() -> {
+                boolean opened;
+                try { store.getWritableDatabase(); opened = true; }
+                catch (RuntimeException error) { opened = false; }
+                boolean ready = opened;
+                runOnUiThread(() -> {
+                    if (generation != openGeneration || isFinishing() || isDestroyed()) return;
+                    waiting = opening = false;
+                    if (!ready) {
+                        Toast.makeText(this,"无法打开本机笔记，请稍后重试。请勿清除数据。",Toast.LENGTH_LONG).show();
+                        finish();
+                        return;
+                    }
+                    granted = true;
+                    if(lock.enabled())getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                    else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                    if(state.draft==null){list();page.post(this::readClip);}else editor();
+                });
+            });
         };
         if(lock.enabled()&&!granted)lock.unlock(ok);else lock.first(ok);
     }
     protected void onStop(){
+        stopped = true;
+        if(opening){openGeneration++;waiting=opening=false;}
         if(granted&&lock.enabled()&&!isChangingConfigurations()){
-            granted=false;if(menu!=null)menu.dismiss();if(modal!=null)modal.dismiss();
+            if(state.draft!=null)state.draft.photos.detach();
+            loadedNotes=List.of();items=null;granted=false;if(menu!=null)menu.dismiss();if(modal!=null)modal.dismiss();
             page.removeAllViews();
         }
         super.onStop();
     }
-    protected void onRestart(){super.onRestart();if(!granted&&!state.choosing&&!waiting)enter();}
-    protected void onDestroy(){if(lock.cancel!=null)lock.cancel.cancel();store.close();super.onDestroy();}
+    protected void onRestart(){super.onRestart();stopped=false;if(!granted&&!state.choosing&&!waiting)enter();}
+    protected void onDestroy(){if(state!=null&&state.draft!=null){if(isChangingConfigurations())state.draft.photos.detach();else state.draft.photos.close(this);}if(lock.cancel!=null)lock.cancel.cancel();storage.execute(store::close);storage.shutdown();super.onDestroy();}
     void choose(){
         Draft d=state.draft;
         LinearLayout l=box(false);l.setPadding(dp(24),dp(12),dp(24),dp(16));
@@ -179,21 +226,34 @@ public final class NotesActivity extends Activity {
         return "未分类";
     }
     String date(long t,String pattern){return DateTimeFormatter.ofPattern(pattern).format(Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()));}
+    private void applyVoice(Draft d,VoiceDraft voice){
+        boolean empty=d.body.isBlank();
+        if(empty&&d.title.isBlank())d.title=voice.title;
+        d.body=empty?voice.body:d.body+"\n"+voice.body;
+        if(d.task&&voice.due!=null)d.due=voice.due;
+        d.dirty=true;
+    }
+
     void editor(){
         Draft d=state.draft;categories=d.task?Map.of():store.categories();page.removeAllViews();
         nav.enabled(false);PageHeader header=new PageHeader(this);addBack(header,"返回",this::back);
-        header.title(text((d.id==0?"新建":"编辑")+(d.task?(TaskStore.MANUAL_SOURCE.equals(d.source)?category(d):"")+"待办":"笔记"),21,true));page.addView(header,M,dp(50));
+        header.title(text((d.id==0?"新建":"编辑")+(d.task?(TaskStore.MANUAL_SOURCE.equals(d.source)?category(d):"")+"待办":"笔记"),21,true));if(d.id==0)VoiceActivity.button(this,header,d.task?"TASK":"NOTES");page.addView(header,M,dp(50));
         LinearLayout card=box(false);soft(card,22);card.setPadding(dp(18),dp(12),dp(18),dp(8));
         var lp=new LinearLayout.LayoutParams(M,0,1);lp.setMargins(0,dp(16),0,dp(20));page.addView(card,lp);
         TextView source=text(d.source.isEmpty()?"仅存本机":d.source,12,false);source.setGravity(Gravity.END);source.setTextColor(MUTED);card.addView(source,M,W);
         TextView pick=action("",()->{});GradientDrawable bg=new GradientDrawable();bg.setColor(0xffe1e9d1);bg.setCornerRadius(dp(12));pick.setBackground(bg);
-        Runnable update=()->pick.setText(" "+category(d)+"  ﹀ ");
+        Runnable update=()->pick.setText(getString(R.string.note_category_label,category(d)));
         update.run();
         EditText title=field("标题（选填）",d.title,21,true,s->{d.title=s;d.dirty=true;update.run();});
         title.setTypeface(Typeface.DEFAULT_BOLD);card.addView(title,M,dp(54));line(card);
         EditText body=field("记下想保存的内容…",d.body,16,false,s->{d.body=s;d.dirty=true;update.run();});
         body.setGravity(Gravity.TOP|Gravity.START);body.setLineSpacing(dp(4),1);body.setVerticalScrollBarEnabled(true);
-        card.addView(body,new LinearLayout.LayoutParams(M,0,1));line(card);
+        card.addView(body,new LinearLayout.LayoutParams(M,0,1));
+        View photos=d.photos.strip(this,(d.task?"t":"n")+d.id,()->d.dirty=true);
+        card.addView(photos,M,W);
+        // Keep the text field usable with the keyboard open on compact screens.
+        card.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->photos.setVisibility(b-t<dp(285)?View.GONE:View.VISIBLE));
+        line(card);
         LinearLayout foot=box(true);
         if(d.task){
             TextView time=action("",()->{});
@@ -228,23 +288,30 @@ public final class NotesActivity extends Activity {
             int[] pos=new int[2];pick.getLocationInWindow(pos);
             int height=Math.min(dp(10+45*choicesList.length),Math.max(dp(90),pos[1]-dp(40)));
             ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.addView(choices);menu.setContentView(scroll);menu.setHeight(height);
-            menu.showAtLocation(pick,Gravity.TOP|Gravity.LEFT,pos[0]+pick.getWidth()-dp(128),Math.max(dp(8),pos[1]-height-dp(6)));
+            menu.showAtLocation(pick,Gravity.TOP|Gravity.START,pick.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL ? getWindow().getDecorView().getWidth()-pos[0]-dp(128) : pos[0]+pick.getWidth()-dp(128),Math.max(dp(8),pos[1]-height-dp(6)));
         });
         card.addView(foot,M,dp(56));
         TextView save=action("完成",()->{
-            if(d.body.isBlank()){body.setError("请输入正文");return;}
+            if(!d.photos.ready(this))return;
+            if(d.body.isBlank()&&d.title.isBlank()&&d.photos.empty()){body.setError("请输入内容或添加图片");return;}
             // Keep each SQLite row readable in a CursorWindow, including the original task on edits.
             if(d.body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>800000||d.title.length()>512){
                 Toast.makeText(this,"标题或正文过长，请缩短标题或分段保存。原文未截断。",Toast.LENGTH_LONG).show();return;
             }
-            String name=d.title.isBlank()?new ImportText(d.body,null).title():d.title.strip();
+            String name=d.title.isBlank()?(d.body.isBlank()?(d.task?"图片待办":"图片笔记"):new ImportText(d.body,null).title()):d.title.strip();
             if(d.task){
                 if(d.due!=null&&d.due<=System.currentTimeMillis()&&d.id==0){Toast.makeText(this,"请选择未来的提醒时间或清除时间",Toast.LENGTH_SHORT).show();return;}
                 boolean work=category(d).equals("工作");
-                TaskStore.get(this).importTask(d.id,d.source,name,d.body,d.due,work?TaskCategory.WORK:TaskCategory.DAILY);
+                try{d.id=TaskStore.get(this).importTask(d.id,d.source,name,d.body,d.due,work?TaskCategory.WORK:TaskCategory.DAILY);}
+                catch(RuntimeException error){Toast.makeText(this,"待办未保存，请检查记录或存储空间",Toast.LENGTH_LONG).show();return;}
+                if(!d.photos.save(this,"t"+d.id))return;
                 Reminders.scheduleNext(this);TaskStore.signalChange(this);route(work?"WORK":"DAILY");
             }else{
-                store.save(new Note(d.id,name,d.body,category(d),d.pinned,0));getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(page.getWindowToken(),0);state.draft=null;state.filter="全部";state.query="";list();
+                try{d.id=store.save(new Note(d.id,name,d.body,category(d),d.pinned,0));}
+                catch(RuntimeException error){Toast.makeText(this,"笔记未保存，请稍后重试",Toast.LENGTH_LONG).show();return;}
+                if(!d.photos.save(this,"n"+d.id))return;
+                d.photos.close(this);
+                getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(page.getWindowToken(),0);state.draft=null;state.filter="全部";state.query="";list();
             }
         });button(save,true);
         var sp=new LinearLayout.LayoutParams(dp(132),dp(48));sp.gravity=Gravity.CENTER_HORIZONTAL;page.addView(save,sp);
@@ -297,6 +364,18 @@ public final class NotesActivity extends Activity {
     }
     protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==Photos.PICK||request==Photos.CAMERA){
+            if(state.draft!=null){state.draft.dirty=true;state.draft.photos.result(this,request,result,data);}
+            return;
+        }
+        if(request==VoiceActivity.INPUT){
+            Draft d=state.draft;
+            if(result==RESULT_OK&&data!=null&&d!=null){
+                applyVoice(d,VoiceActivity.read(data));
+                if(d.task||granted)editor();
+            }
+            return;
+        }
         if(request==710&&result==RESULT_OK){setResult(result,data);finish();}
         else if(granted&&state.draft==null)list();
     }
@@ -308,7 +387,7 @@ public final class NotesActivity extends Activity {
         head.addView(action("隐私",()->lock.settings(this::enter)));page.addView(head,M,dp(50));
         EditText search=field("搜索笔记",state.query,15,true,s->{state.query=s;rows();});ThemeUi.field(search);gap(page,search,12);
         categoryBar();
-        ScrollView sc=new ScrollView(this);sc.setClipToPadding(false);items=box(false);items.setPadding(0,dp(6),0,dp(20));sc.addView(items);grow(page,sc);rows();
+        ScrollView sc=new ScrollView(this);sc.setClipToPadding(false);items=box(false);items.setPadding(0,dp(6),0,dp(20));sc.addView(items);grow(page,sc);reloadNotes();
     }
     private void categoryBar() {
         LinearLayout bar = box(true);
@@ -379,16 +458,18 @@ public final class NotesActivity extends Activity {
         clip.getDescription().setExtras(extras);getSystemService(android.content.ClipboardManager.class).setPrimaryClip(clip);
     }
     void rows(){
+        if(items==null)return;
         items.removeAllViews();String group="";
-        for(Note n:store.list()){
+        String query=state.query.strip().toLowerCase(Locale.ROOT);
+        for(Note n:loadedNotes){
             if(!state.filter.equals("全部")&&!state.filter.equals(n.category()))continue;
-            if(!(n.title()+"\n"+n.body()).toLowerCase(Locale.ROOT).contains(state.query.strip().toLowerCase(Locale.ROOT)))continue;
+            if(!(n.title()+"\n"+n.body()).toLowerCase(Locale.ROOT).contains(query))continue;
             String section=n.pinned()?"置顶":"最近编辑";
             if(!group.equals(section)){group=section;gap(items,text(section,14,true),12);}
             LinearLayout card=box(true);soft(card,18);card.setPadding(dp(14),dp(6),dp(14),dp(12));
             LinearLayout left=box(false),right=box(false);grow(card,left);card.addView(right);
             card.setGravity(Gravity.BOTTOM);right.setMinimumWidth(dp(76));
-            TextView name=text(n.title(),16,true),desc=text(n.body().replace('\n',' '),14,false);
+            TextView name=text(n.title()+PhotoStore.badge(this,"n"+n.id()),16,true),desc=text(n.body().replace('\n',' '),14,false);
             for(TextView t:new TextView[]{name,desc}){t.setSingleLine();t.setEllipsize(TextUtils.TruncateAt.END);t.setGravity(Gravity.CENTER_VERTICAL);}
             desc.setTextColor(MUTED);left.addView(name,M,dp(40));left.addView(desc,M,dp(21));
             TextView copy=action("⧉",()->copy(n));copy.setTextSize(22);copy.setContentDescription("复制正文");soft(copy,12);
@@ -400,7 +481,7 @@ public final class NotesActivity extends Activity {
                 float x;
                 public boolean onTouch(View v,MotionEvent e){
                     if(e.getAction()==0)x=e.getX();
-                    if(e.getAction()==1&&x-e.getX()>dp(50)){v.cancelLongPress();v.setPressed(false);options(n);return true;}
+                    if(e.getAction()==1&&x-e.getX()>dp(50)){v.cancelLongPress();v.setPressed(false);return v.performLongClick();}
                     return false;
                 }
             });
@@ -410,10 +491,10 @@ public final class NotesActivity extends Activity {
     }
     void options(Note n){
         modal=new Builder(this).setItems(new String[]{n.pinned()?"取消置顶":"置顶","移动","删除"},(d,i)->{
-            if(i==0){store.save(new Note(n.id(),n.title(),n.body(),n.category(),!n.pinned(),n.created()));rows();}
+            if(i==0){saveNote(new Note(n.id(),n.title(),n.body(),n.category(),!n.pinned(),n.created()));reloadNotes();}
             String[] CATS=store.categories().keySet().toArray(new String[0]);
-            if(i==1)modal=new Builder(this).setTitle("移动至").setItems(CATS,(x,j)->{store.save(new Note(n.id(),n.title(),n.body(),CATS[j],n.pinned(),n.created()));rows();}).show();
-            if(i==2)modal=new Builder(this).setTitle("删除这条笔记？").setNegativeButton("取消",null).setPositiveButton("删除",(x,j)->{store.delete(n.id());rows();}).show();
+            if(i==1)modal=new Builder(this).setTitle("移动至").setItems(CATS,(x,j)->{saveNote(new Note(n.id(),n.title(),n.body(),CATS[j],n.pinned(),n.created()));reloadNotes();}).show();
+            if(i==2)modal=new Builder(this).setTitle("删除这条笔记？").setNegativeButton("取消",null).setPositiveButton("删除",(x,j)->{store.delete(n.id());PhotoStore.clear(this,"n"+n.id());reloadNotes();}).show();
         }).show();
     }
 }

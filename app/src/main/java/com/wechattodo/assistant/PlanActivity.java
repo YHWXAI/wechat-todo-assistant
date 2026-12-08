@@ -23,6 +23,7 @@ public final class PlanActivity extends Activity {
         LocalDate start=LocalDate.now(),end;
         long seconds=1500,target;
         boolean loaded;
+        final Photos photos=new Photos();
     }
     State s;
     LinearLayout root,page;
@@ -62,10 +63,37 @@ public final class PlanActivity extends Activity {
     void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
     void route(String route){setResult(RESULT_OK,new Intent().putExtra("route",route));finish();}
     void create(Tab tab){
-        if(tab==Tab.TIMER){s=new State();s.mode="newTimer";render();}
+        if(tab==Tab.TIMER){resetState();s.mode="newTimer";render();}
         else route("new:"+tab.name());
     }
-    void load(Intent i){s=new State();s.mode=i.getStringExtra("mode");s.id=i.getStringExtra("id");}
+    private void resetState(){
+        if(s!=null)s.photos.close(this);
+        s=new State();
+    }
+    void load(Intent i){resetState();s.mode=i.getStringExtra("mode");s.id=i.getStringExtra("id");
+        if(i.hasExtra("speech"))applyVoice(VoiceActivity.read(i));
+    }
+    private void applyVoice(VoiceDraft d){
+        if(!d.title.isBlank())s.name=d.title;
+        if(s.mode.equals("repeat")){
+            if(!s.loaded||d.hasFrequency){
+                s.kind=d.kind;s.mask=d.mask;s.month=d.month;s.day=d.day;
+                s.annualDay=Math.max(1,d.day);
+            }
+            if(d.hasStart)s.start=d.start;
+            if(d.hasClock){s.h=d.hour;s.m=d.minute;}
+            s.loaded=true;
+        }else if(d.seconds>0||d.target>0||name==null){
+            s.seconds=d.seconds;s.target=d.target;
+        }
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==Photos.PICK||request==Photos.CAMERA){s.photos.result(this,request,result,data);return;}
+        if(result!=RESULT_OK||data==null)return;
+        if(request==710){setResult(result,data);finish();return;}
+        if(request==VoiceActivity.INPUT){capture();applyVoice(VoiceActivity.read(data));render();}
+    }
     public Object onRetainNonConfigurationInstance(){capture();return s;}
     protected void onNewIntent(Intent i){super.onNewIntent(i);load(i);render();}
     protected void onCreate(Bundle b){
@@ -90,7 +118,8 @@ public final class PlanActivity extends Activity {
     protected void onStop(){active=false;handler.removeCallbacksAndMessages(null);unregisterReceiver(changed);super.onStop();}
     void tick(){
         handler.removeCallbacksAndMessages(null);if(!active||ticks.isEmpty())return;
-        for(Runnable r:ticks)r.run();handler.postDelayed(this::tick,1000);
+        for(Runnable r:ticks)r.run();
+        handler.postDelayed(this::tick,1000);
     }
     void capture(){if(name!=null)s.name=name.getText().toString();}
     void render(){
@@ -99,7 +128,7 @@ public final class PlanActivity extends Activity {
         PageHeader head=new PageHeader(this);head.setPadding(dp(20),dp(10),dp(20),dp(6));
         if(edit||s.id!=null)ThemeUi.addBack(head,"返回",this::back);
         TextView title=text(repeat?(s.id==null?"新建固定提醒":"编辑固定提醒"):"倒计时",23,true);
-        if(!repeat)PageHeader.icon(title,R.drawable.nav_timer);head.title(title);root.addView(head,-1,-2);
+        if(!repeat)PageHeader.icon(title,R.drawable.nav_timer);head.title(title);if(edit&&s.id==null)VoiceActivity.button(this,head,repeat?"REPEAT":"TIMER");root.addView(head,-1,-2);
         ScrollView scroll=new ScrollView(this);scroll.setClipToPadding(false);
         // Keep scrolling fields inside the viewport when the keyboard lifts the footer.
         scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->
@@ -110,8 +139,13 @@ public final class PlanActivity extends Activity {
         if(repeat)repeatForm();else if(edit)timerForm();else timerList();
         if(nav.getParent()==null)root.addView(nav,-1,nav.heightWithInset(0));tick();checkAlerts();
     }
+    @Override protected void onDestroy(){
+        if(isChangingConfigurations())s.photos.detach();else s.photos.close(this);
+        super.onDestroy();
+    }
     void input(String hint){
         name=new EditText(this);field(name);name.setSingleLine();name.setHint(hint);name.setText(s.name);add(page,name,4);
+        add(page,s.photos.strip(this,s.id==null?null:"r"+s.id,()->{}),4);
     }
     void date(LocalDate initial,LocalDate min,Consumer<LocalDate> pick){
         LocalDate d=initial.isBefore(min)?min:initial;
@@ -119,11 +153,7 @@ public final class PlanActivity extends Activity {
         dialog.getDatePicker().setMinDate(min.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli());dialog.show();
     }
     NumberPicker wheel(int max,int value,String desc,Consumer<Integer> set){
-        NumberPicker w=new NumberPicker(this);w.setMinValue(0);w.setMaxValue(max);
-        if(max<100)w.setFormatter(n->String.format(Locale.ROOT,"%02d",n));
-        w.setValue(value);w.setWrapSelectorWheel(max<100);w.setSelectionDividerHeight(0);w.setTextColor(INK);
-        w.setTextSize(dp(max>100?24:29));w.setContentDescription(desc);
-        if(max<100)w.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        NumberPicker w=ThemeUi.timeWheel(this,max,value,desc,dp(max>100?24:29));
         w.setOnValueChangedListener((v,a,b)->set.accept(b));return w;
     }
     LinearLayout well(){
@@ -172,7 +202,9 @@ public final class PlanActivity extends Activity {
             capture();if(s.name.isBlank()){name.setError("请输入提醒事项");return;}
             long at=next();if(at==0){toast("请检查重复日期和起止日期");return;}
             boolean enabled=old==null||old.enabled();
-            Utilities.put(this,new Utilities.Item(old==null?"r"+UUID.randomUUID():old.id(),s.name.strip(),LocalTime.of(s.h,s.m).toString(),
+            String id=old==null?"r"+UUID.randomUUID():old.id();
+            if(!s.photos.ready(this)||!s.photos.save(this,"r"+id))return;
+            Utilities.put(this,new Utilities.Item(id,s.name.strip(),LocalTime.of(s.h,s.m).toString(),
                 s.kind==1?s.mask:127,enabled,enabled?at:0,rule().encode()));saved();
         });
         var lp=new LinearLayout.LayoutParams(dp(132),dp(48));lp.gravity=Gravity.CENTER_HORIZONTAL;lp.bottomMargin=dp(10);root.addView(done,lp);
@@ -203,7 +235,7 @@ public final class PlanActivity extends Activity {
         new ThemeUi.Builder(this).setTitle("每年日期").setView(p).setNegativeButton("取消",null)
             .setPositiveButton("确定",(d,i)->{capture();s.month=month.getValue();s.annualDay=day.getValue();render();}).show();
     }
-    void timers(String id){s=new State();s.mode="timer";s.id=id;render();}
+    void timers(String id){resetState();s.mode="timer";s.id=id;render();}
     String clock(long ms){
         long sec=(ms+999)/1000,h=sec/3600%24;
         return String.format(Locale.ROOT,h==0&&sec<86400?"%2$02d:%3$02d":"%1$02d:%2$02d:%3$02d",h,sec/60%60,sec%60);
@@ -216,8 +248,19 @@ public final class PlanActivity extends Activity {
         TextView end=text("",15,false);end.setTextColor(GREEN);end.setGravity(Gravity.CENTER);end.setMinHeight(dp(48));
         int[] presets={1,5,10,15,25,30};
         TextView[] shortcuts=new TextView[presets.length];
+        Runnable preview = new Runnable() {
+            long lastMinute = Long.MIN_VALUE;
+            public void run() {
+                long at = s.target > 0 ? s.target : System.currentTimeMillis() + s.seconds * 1000;
+                long minute = at / 60000;
+                if (minute == lastMinute) return;
+                lastMinute = minute;
+                end.setText(getString(R.string.timer_end_preview,stamp(at)));
+            }
+        };
+        ticks.add(preview);
         Runnable update=()->{
-            end.setText("结束时间　　 "+stamp(s.target>0?s.target:System.currentTimeMillis()+s.seconds*1000)+"  ›");
+            preview.run();
             for(int i=0;i<presets.length;i++){
                 TextView key=shortcuts[i];
                 boolean on=s.target==0&&s.seconds==60L*presets[i];
@@ -249,6 +292,7 @@ public final class PlanActivity extends Activity {
             root.clearFocus();capture();long left=s.target>0?s.target-System.currentTimeMillis():s.seconds*1000;
             if(left<=0){toast("请选择未来的结束时间或输入计时时长");return;}
             Timers.Timer t=Timers.start(this,UUID.randomUUID().toString(),s.name.isBlank()?"倒计时":s.name.strip(),left,left,s.target>0);
+            if(!s.photos.ready(this)||!s.photos.save(this,"c"+t.id()))return;
             Timers.put(this,t);Timers.remember(this,t);Timers.schedule(this,t);timers(t.id());
         }),24);
         SharedPreferences recent=getSharedPreferences("recentTimers",0);LinearLayout entries=null;
@@ -273,7 +317,16 @@ public final class PlanActivity extends Activity {
     }
     void timerList(){
         var list=Timers.list(this);
-        if(list.isEmpty()){s=new State();s.mode="newTimer";render();return;}
+        if(list.isEmpty()){resetState();s.mode="newTimer";render();return;}
+        // Only re-read persistent state when a visible timer reaches zero.
+        ticks.add(() -> {
+            for (Timers.Timer timer : list) {
+                if (!timer.ringing() && timer.paused() == 0 && timer.left(this) == 0) {
+                    checkAlerts();
+                    break;
+                }
+            }
+        });
         Timers.Timer focus=Timers.get(this,s.id);
         if(focus!=null){
             boolean target=focus.fixed()&&!focus.ringing();
@@ -297,7 +350,7 @@ public final class PlanActivity extends Activity {
             if(target)add(page,center("目标时间",13,false),24);
             TextView goal=center(target?stamp(focus.wall()):"",target?20:16,true);
             if(target)ThemeUi.buttonSize(goal,20);
-            if(!target)goal.setText("结束时间  "+stamp(focus.wall()));
+            if(!target)goal.setText(getString(R.string.timer_end_label,stamp(focus.wall())));
             if(target||(!focus.ringing()&&focus.paused()==0))add(page,goal,target?5:20);
             ticks.add(()->{long left=focus.left(this);long days=left/86400000;dial.progress(left/(float)focus.total());
                 String number=days>0?days+" 天":clock(left);
@@ -309,6 +362,7 @@ public final class PlanActivity extends Activity {
                 bottom.setVisibility(days>0?View.VISIBLE:View.GONE);
                 if(days>0)bottom.setText(String.format(Locale.ROOT,"%02d:%02d:%02d",left/3600000%24,left/60000%60,left/1000%60));
             });
+            if(!PhotoStore.ids(this,"c"+focus.id()).isEmpty())add(page,new Photos().strip(this,"c"+focus.id(),null),8);
             LinearLayout actions=box(true);add(page,actions,22);
             flex(actions,button(focus.ringing()?"停止":"取消计时",false,()->{Timers.finish(this,focus.id(),false);timers(null);}));
             actions.addView(new Space(this),dp(15),1);
@@ -331,7 +385,7 @@ public final class PlanActivity extends Activity {
 
                 LinearLayout line=box(true);
                 line.setMinimumHeight(dp(44));
-                TextView title=text(t.name(),15,false);
+                TextView title=text(t.name()+PhotoStore.badge(this,"c"+t.id()),15,false);
                 title.setSingleLine();title.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 title.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_clock,0,0,0);
                 title.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(INK));
@@ -339,13 +393,13 @@ public final class PlanActivity extends Activity {
                 flex(line,title);
                 TextView value=text("",15,false);value.setTextColor(GREEN);line.addView(value);
                 line.setOnClickListener(v->timers(t.id()));add(other,line,0);
-                ticks.add(()->value.setText((t.paused()>0?"已暂停  ":"")+duration(t.left(this))+"   ›"));
+                ticks.add(()->value.setText(getString(R.string.timer_row_duration,t.paused()>0?"已暂停  ":"",duration(t.left(this)))));
                 continue;
             }
             int group=t.paused()>0?1:0;
             if(group!=section){section=group;add(page,text(group==0?"计时":"已暂停",16,true),18);}
             LinearLayout card=card();card.setOnClickListener(v->timers(t.id()));
-            LinearLayout line=box(true);flex(line,text(t.name(),18,true));
+            LinearLayout line=box(true);flex(line,text(t.name()+PhotoStore.badge(this,"c"+t.id()),18,true));
             TextView control=button(t.ringing()?"停止":t.fixed()?"调整日期":t.paused()>0?"继续":"暂停",false,()->{
                 if(t.ringing())Timers.finish(this,t.id(),false);else toggle(t);
             });

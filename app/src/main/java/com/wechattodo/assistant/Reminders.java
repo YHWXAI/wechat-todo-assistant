@@ -1,5 +1,6 @@
 package com.wechattodo.assistant;
 
+import android.app.ActivityManager;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -42,11 +43,15 @@ public final class Reminders extends BroadcastReceiver {
         if(ch.getSound()==null||ch.getImportance()<NotificationManager.IMPORTANCE_DEFAULT)return "静音";
         return id.equals(Timers.CHANNEL)?"闹钟铃声":"提示音已设置";
     }
-    enum Destination { APP, CHANNEL, EXACT, NONE }
+    enum Destination { APP, CHANNEL, EXACT, BACKGROUND, NONE }
     record Issue(String message, Destination destination, String channel) {}
 
     static boolean appEnabled(Context c) {
         return c.getSystemService(NotificationManager.class).areNotificationsEnabled();
+    }
+
+    static boolean backgroundRestricted(Context c) {
+        return c.getSystemService(ActivityManager.class).isBackgroundRestricted();
     }
 
     static Issue issue(Context c) {
@@ -62,15 +67,29 @@ public final class Reminders extends BroadcastReceiver {
         }
         if (!c.getSystemService(AlarmManager.class).canScheduleExactAlarms())
             return new Issue("未开启精确提醒，提醒可能延迟", Destination.EXACT, null);
+        if (backgroundRestricted(c))
+            return new Issue("后台运行受限，请在电池设置中允许后台运行", Destination.BACKGROUND, null);
+        int missing = prefs(c).getInt("unregistered", 0);
+        if (missing > 0) return new Issue(missing + " 个提醒时间暂未登记", Destination.NONE, null);
         return muted == null ? new Issue("", Destination.NONE, null) : muted;
     }
-    static synchronized void post(Context c,String kind,long due,String channel,Runnable send){
+    static synchronized boolean post(Context c,String kind,long due,String channel,Runnable send){
         long now=System.currentTimeMillis();String result="通知未开启";
-        if(allowed(c,channel))try{send.run();result="已提交通知";}catch(RuntimeException e){result="提交失败";}
+        boolean submitted = false;
+        if (allowed(c, channel)) {
+            try {
+                send.run();
+                submitted = true;
+                result = "已提交通知";
+            } catch (RuntimeException error) {
+                result = "提交失败";
+            }
+        }
         String line=now+"|"+kind+"|"+due+"|"+result+"|"+sound(c,channel);
         StringBuilder out=new StringBuilder(line);int count=1;
         for(String old:history(c).split("\n"))if(!old.isEmpty()&&count++<200)out.append('\n').append(old);
         prefs(c).edit().putString("history",out.toString()).apply();
+        return submitted;
     }
     static String history(Context c){
         long min=System.currentTimeMillis()-7L*86400000;
@@ -109,12 +128,16 @@ public final class Reminders extends BroadcastReceiver {
         channels(c);
         long now=System.currentTimeMillis();
         TaskStore store=TaskStore.get(c);
-        java.util.List<Utilities.Item> due=new java.util.ArrayList<>();
+        java.util.Map<Utilities.Item,Utilities.Item> due=new java.util.LinkedHashMap<>();
         java.util.TreeSet<Long> times=new java.util.TreeSet<>();
         for(Utilities.Item i:Utilities.list(c,true)){
             if(!i.enabled())continue;
             Utilities.Item current=i;
-            if(i.at()<=now){due.add(i);current=i.advance(true,now);Utilities.put(c,current);}
+            if (i.at() <= now) {
+                current = i.advance(true, now);
+                if (!Utilities.advanceIfCurrent(c, i, current)) continue;
+                due.put(i, current);
+            }
             long at=current.at();RepeatRule rule=current.rule();
             for(int j=0;j<(rule.kind()<2?3:2)&&at>0;j++){
                 times.add(at);at=rule.next(at,java.time.ZoneId.systemDefault(),java.time.LocalTime.parse(i.detail()));
@@ -134,17 +157,36 @@ public final class Reminders extends BroadcastReceiver {
             String key=it.next();
             if(!force&&old.contains(key)&&state.getBoolean("exact",false)==exact)continue;
             try{long at=Long.parseLong(key);register(c,at,alarm(c,at));}
-            catch(IllegalStateException e){it.remove();}
+            catch(IllegalStateException | SecurityException e){it.remove();}
         }
-        state.edit().putStringSet("slots",next).putBoolean("exact",exact).putString("history",history(c)).apply();
+        state.edit().putInt("unregistered", times.size()-next.size()).putStringSet("slots",next).putBoolean("exact",exact).putString("history",history(c)).apply();
         if(force)for(var t:Timers.list(c))Timers.schedule(c,t);
-        Maintenance.ensure(c,!times.isEmpty());
-        for(var i:due)post(c,"固定提醒",i.at(),REPEAT,()->Utilities.notifyDue(c,i));
+
+        due.forEach((item, nextItem) -> {
+            synchronized (Utilities.class) {
+                if (Utilities.current(c, nextItem))
+                    post(c, "固定提醒", item.at(), REPEAT, () -> Utilities.notifyDue(c, item));
+            }
+        });
         boolean changed=!due.isEmpty();
+        java.util.Set<String> blocked = new java.util.HashSet<>();
+        var previousBlocked = state.getStringSet("blockedTasks", java.util.Set.of());
+        boolean notificationsAllowed = allowed(c, CHANNEL);
         for(var t:tasks){
             if(t.due()>now)break;
-            post(c,"待办提醒",t.due(),CHANNEL,()->show(c,t));store.markReminded(t.id());changed=true;
+            String key = t.id() + ":" + t.due();
+            if (!notificationsAllowed) {
+                blocked.add(key);
+                if (previousBlocked.contains(key)) continue;
+            }
+            TaskStore.Task current = store.pendingAt(t.id(), t.due());
+            if (current == null) continue;
+            if (post(c, "待办提醒", current.due(), CHANNEL, () -> show(c, current))) {
+                changed |= store.markReminded(current);
+            }
         }
+        if (!blocked.equals(previousBlocked)) state.edit().putStringSet("blockedTasks", blocked).apply();
+        Maintenance.ensure(c,!times.isEmpty() || store.nextReminder()!=null);
         if(changed)TaskStore.signalChange(c);
     }
     static void dismiss(Context context, long id) {
