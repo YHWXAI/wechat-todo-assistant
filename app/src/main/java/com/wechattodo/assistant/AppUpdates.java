@@ -20,19 +20,22 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
 
-final class GitHubUpdates {
+final class AppUpdates {
+    private static final URI CHANNEL = URI.create("https://todo-api.yhwxai1.com/updates/");
     private static final String ASSET = "WeChatTodo-debug.apk";
     private static final int MAX_MANIFEST_BYTES = 4096;
     private static final int MAX_APK_BYTES = 64 * 1024 * 1024;
+    private static final long PROGRESS_INTERVAL_NANOS = 200_000_000L;
     private static final Pattern VERSION = Pattern.compile("v?(\\d{1,6})\\.(\\d{1,6})(?:\\.(\\d{1,6}))?");
     private static final Pattern DIGEST = Pattern.compile("sha256:[0-9a-f]{64}");
 
-    private GitHubUpdates() {}
+    private AppUpdates() {}
 
     static final class UpdateFailure extends IOException {
         UpdateFailure(String message) {
@@ -42,9 +45,9 @@ final class GitHubUpdates {
 
     record Release(String version, long size, String digest) {}
 
-    static Release latest(String repo) throws IOException, JSONException {
+    static Release latest() throws IOException, JSONException {
         // The version manifest changes in place, while each version's APK has an immutable URL.
-        URI manifest = URI.create(channelFile(repo, "updates.json") + "?check=" + System.currentTimeMillis());
+        URI manifest = CHANNEL.resolve("updates.json?check=" + System.currentTimeMillis());
         HttpsURLConnection connection = open(manifest);
         connection.setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0");
         try {
@@ -78,12 +81,12 @@ final class GitHubUpdates {
         return new Release(tag, size, digest);
     }
 
-    static void download(Context context, String repo, Release release)
+    static void download(Context context, Release release, LongConsumer progress)
             throws IOException, GeneralSecurityException, PackageManager.NameNotFoundException {
         File output = UpdateApkProvider.updateFile(context);
         File temp = File.createTempFile("update-", ".apk", context.getCacheDir());
         try {
-            copyAsset(repo, release, temp);
+            copyAsset(release, temp, progress);
             PackageInfo apk = verifiedUpdate(context, temp);
             if (apk == null || compareVersions(apk.versionName, release.version()) != 0) {
                 throw new UpdateFailure("安装包的应用名、签名或版本与发布信息不符。");
@@ -95,13 +98,14 @@ final class GitHubUpdates {
         }
     }
 
-    private static void copyAsset(String repo, Release release, File temp)
+    private static void copyAsset(Release release, File temp, LongConsumer progress)
             throws IOException, GeneralSecurityException {
-        HttpsURLConnection connection = open(channelFile(repo, release.version() + "/" + ASSET));
+        HttpsURLConnection connection = open(CHANNEL.resolve(release.version() + "/" + ASSET));
         try {
             requireSuccess(connection.getResponseCode(), "下载安装包");
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             long length = 0;
+            long lastReport = System.nanoTime();
             try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(temp)) {
                 byte[] buffer = new byte[8192];
                 int count;
@@ -112,13 +116,22 @@ final class GitHubUpdates {
                     }
                     digest.update(buffer, 0, count);
                     output.write(buffer, 0, count);
+                    long now = System.nanoTime();
+                    if (length < release.size() && now - lastReport >= PROGRESS_INTERVAL_NANOS) {
+                        progress.accept(length);
+                        lastReport = now;
+                    }
                 }
             }
+            if (length != release.size()) {
+                throw new UpdateFailure("下载的安装包大小与发布信息不符。");
+            }
+            progress.accept(length);
             StringBuilder actual = new StringBuilder("sha256:");
             for (byte b : digest.digest()) {
                 actual.append(String.format(Locale.ROOT, "%02x", b & 0xff));
             }
-            if (length != release.size() || !release.digest().contentEquals(actual)) {
+            if (!release.digest().contentEquals(actual)) {
                 throw new UpdateFailure("下载的安装包校验失败。");
             }
         } finally {
@@ -144,14 +157,6 @@ final class GitHubUpdates {
         return installedSigners.length == 1 && Arrays.equals(installedSigners, newSigners) ? apk : null;
     }
 
-    static URI manualDownload(String repo) {
-        return channelFile(repo, ASSET);
-    }
-
-    private static URI channelFile(String repo, String path) {
-        return URI.create("https://raw.githubusercontent.com/" + repo + "/updates/" + path);
-    }
-
     private static HttpsURLConnection open(URI uri) throws IOException {
         HttpsURLConnection connection = (HttpsURLConnection) uri.toURL().openConnection();
         connection.setInstanceFollowRedirects(false);
@@ -166,7 +171,7 @@ final class GitHubUpdates {
         if (status == 200) {
             return;
         }
-        throw new UpdateFailure(step + "失败（HTTP " + status + "）。可尝试用浏览器下载。");
+        throw new UpdateFailure(step + "失败（HTTP " + status + "）。请稍后重试。");
     }
 
     private static int compareVersions(String first, String second) throws IOException {

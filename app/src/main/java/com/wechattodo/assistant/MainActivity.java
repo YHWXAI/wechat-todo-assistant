@@ -492,13 +492,11 @@ public final class MainActivity extends Activity {
         version.setGravity(Gravity.CENTER);add(update,version,6);
         LinearLayout updater=card();add(update,updater,36);
         add(updater,label("版本更新",17,INK,true),6);
-        TextView updateStatus=label("",14,SUBTLE,false);add(updater,updateStatus,10);
+        UpdateDownloadView downloadView=new UpdateDownloadView(this);add(updater,downloadView,10);
         Button check=button("检查并下载更新",null),install=button("安装已下载的更新",null);
         ThemeUi.button(check,true);ThemeUi.button(install,true);
         add(updater,check,18);add(updater,install,12);
-        updates=new UpdateController(this,updateStatus,check,install,()->selectedTab==Tab.SETTINGS && settingsIndex==3);
-        Button browser=button("用浏览器下载",v->updates.openDownloadPage());
-        ThemeUi.button(browser,false);add(updater,browser,14);
+        updates=new UpdateController(this,downloadView,check,install,()->selectedTab==Tab.SETTINGS && settingsIndex==3);
         showSetting(0);
         return root;
     }

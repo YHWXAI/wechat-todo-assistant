@@ -10,7 +10,6 @@ import android.net.Uri;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.IOException;
@@ -21,23 +20,22 @@ import org.json.JSONException;
 
 final class UpdateController {
     private final Activity activity;
-    private final TextView status;
+    private final UpdateDownloadView downloadView;
     private final Button check;
     private final Button install;
     private final BooleanSupplier settingsVisible;
     private boolean waitingForPermission;
     private boolean checkedOnStart;
 
-    UpdateController(Activity activity, TextView status, Button check, Button install,
+    UpdateController(Activity activity, UpdateDownloadView downloadView, Button check, Button install,
                      BooleanSupplier settingsVisible) {
         this.activity = activity;
-        this.status = status;
+        this.downloadView = downloadView;
         this.check = check;
         this.install = install;
         this.settingsVisible = settingsVisible;
         check.setOnClickListener(view -> check(true));
         install.setOnClickListener(view -> launchInstaller());
-        status.setText(R.string.update_source);
     }
 
     void onResume() {
@@ -57,22 +55,12 @@ final class UpdateController {
         }
     }
 
-    void openDownloadPage() {
-        try {
-            Uri download = Uri.parse(GitHubUpdates.manualDownload(BuildConfig.UPDATE_REPOSITORY).toString());
-            activity.startActivity(new Intent(Intent.ACTION_VIEW, download));
-        } catch (ActivityNotFoundException unavailable) {
-            toast("找不到可打开下载链接的浏览器。");
-        }
-    }
-
     private void check(boolean download) {
-        String repository = BuildConfig.UPDATE_REPOSITORY;
         setBusy(true);
-        status.setText(R.string.checking_update);
+        downloadView.showMessage(activity.getString(R.string.checking_update));
         new Thread(() -> {
             try {
-                GitHubUpdates.Release release = GitHubUpdates.latest(repository);
+                AppUpdates.Release release = AppUpdates.latest();
                 if (release == null) {
                     finish("当前已经是最新发布版本。", false);
                     return;
@@ -83,17 +71,21 @@ final class UpdateController {
                 }
                 activity.runOnUiThread(() -> {
                     if (isActive()) {
-                        status.setText(activity.getString(R.string.downloading_update, release.version()));
+                        downloadView.startDownload(release.version(), release.size());
                     }
                 });
-                GitHubUpdates.download(activity.getApplicationContext(), repository, release);
+                AppUpdates.download(activity.getApplicationContext(), release, bytes -> activity.runOnUiThread(() -> {
+                    if (isActive()) {
+                        downloadView.showDownloaded(bytes, release.size());
+                    }
+                }));
                 finish("新版安装包已下载并通过签名校验。", true);
-            } catch (GitHubUpdates.UpdateFailure failure) {
+            } catch (AppUpdates.UpdateFailure failure) {
                 finish(failure.getMessage(), false);
             } catch (IOException | JSONException | GeneralSecurityException | PackageManager.NameNotFoundException failure) {
-                finish("无法连接更新地址。请检查网络，或尝试用浏览器下载。", false);
+                finish("无法连接更新地址。请检查网络后重试。", false);
             }
-        }, "github-update").start();
+        }, "app-update").start();
     }
 
     private void finish(String message, boolean downloaded) {
@@ -102,7 +94,7 @@ final class UpdateController {
                 return;
             }
             setBusy(false);
-            status.setText(message);
+            downloadView.showMessage(message);
             if (UpdateApkProvider.updateFile(activity).isFile()) {
                 install.setVisibility(View.VISIBLE);
             }
@@ -152,6 +144,7 @@ final class UpdateController {
     }
 
     private void setBusy(boolean busy) {
+        ThemeUi.button(check, !busy);
         check.setEnabled(!busy);
         install.setEnabled(!busy);
     }

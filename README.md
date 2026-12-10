@@ -4,7 +4,7 @@ Android 13 及以上适用。刺猬待办支持从微信通知和剪贴板文字
 
 ## 安装和使用
 
-从 [GitHub 下载最新版 APK](https://raw.githubusercontent.com/YHWXAI/wechat-todo-assistant/updates/WeChatTodo-debug.apk)。更新时直接覆盖安装，待办数据库会保留。
+从 [刺猬待办服务器下载 Android 0.2.37](https://todo-api.yhwxai1.com/updates/v0.2.37/WeChatTodo-debug.apk)。更新时直接覆盖安装，待办数据库会保留。使用同一签名的旧版本可先从服务器覆盖安装一次，之后在应用内更新。
 
 首页根据可用高度调整卡片和间距，所有模块在一屏内显示。今日待办按截止时间排序，空间允许时最多预览三项。点今日卡片查看当天全部事项，右上角日历可选其他日期。日常和工作分别展示未超时事项，超时事项集中在「已超时待办」查看。确认一键清理后会永久删除弹窗打开时已超时且仍未完成、内容和期限未变的事项。
 
@@ -31,17 +31,17 @@ Android 13 及以上适用。刺猬待办支持从微信通知和剪贴板文字
 - **待办列表**　从首页进入日常和工作列表。分类在手机上根据待办内容判断，内容模糊时参考明确的工作群名，其余归入日常待办。
 - **任务卡片**　卡片显示来源应用、发送人或会话名、待办正文、截止时间和分钟级倒计时。点卡片可看完整内容或标记完成，长按可编辑内容、修改或清除截止时间，或删除待办。
 - **到期提醒**　开启通知权限。安卓省电模式可能推迟提醒。
-- **应用更新**　打开应用时会检查 GitHub 上的版本。发现新版后，点「检查并下载更新」，应用校验 APK 后打开安卓安装界面。首次更新需要授权本应用安装更新。检查更新时不会发送聊天或待办内容。
+- **应用更新**　在「设置 → 应用更新」检查服务器上的版本。下载时显示进度和已下载大小。应用校验 APK 后打开安卓安装界面。首次更新需要授权本应用安装更新。检查更新时不会发送聊天或待办内容。
 
 ## 构建与发布
 
 本项目使用 JDK 17、Gradle 8.9 和 Android SDK 35。配置 Android SDK 路径后运行 `gradlew.bat :app:assembleDebug :app:lintDebug`。
 
-发布时提高 `versionCode` 和 `versionName`，使用与已安装版本相同的签名密钥。将签名 APK 发布到 `updates` 分支的 `v<版本>/WeChatTodo-debug.apk`，并在同一个提交更新分支根目录的 `WeChatTodo-debug.apk` 和 `updates.json`。版本文件包含 `version`（例如 `v0.2.1`）、`size`（字节数）及 `digest`（以 `sha256:` 开头的 SHA-256）。旧版本的文件路径应保留，供仍拿到缓存版本信息的手机使用。请妥善备份原签名密钥。
+发布时提高 `versionCode` 和 `versionName`，使用与已安装版本相同的签名密钥。先将签名 APK 放到自有服务器的 `/updates/v<版本>/WeChatTodo-debug.apk`，确认 HTTPS 下载和校验值正确后，再更新 `/updates/updates.json`。版本文件包含 `version`（例如 `v0.2.37`）、`size`（字节数）及 `digest`（以 `sha256:` 开头的 SHA-256）。保留旧版本的文件路径，供仍读到旧版本信息的手机使用。请妥善备份原签名密钥。
 
 从 v0.2.8 起，更新渠道使用与测试机上重新安装的 v0.2.7 一致的签名。仍使用旧签名的 v0.2.6 及更早版本需要在迁移数据后重新安装。旧版下载路径继续保留。
 
-已有本地签名 APK 时，可在配置 Android SDK 后运行 `python3 scripts/prepare-update.py <已签名的APK> <updates分支检出目录> --already-signed`。脚本核对 APK 后生成更新文件，将这三个变更文件在同一个提交推送到 `updates` 分支即可。
+已有本地签名 APK 时，可在配置 Android SDK 后运行 `python3 scripts/prepare-update.py <已签名的APK> <updates分支检出目录> --already-signed`。脚本核对 APK 后生成版本目录和更新清单。GitHub `updates` 分支可保存发布记录，用户端更新以自有服务器上的清单为准。
 
 ## 云端签名与发布
 

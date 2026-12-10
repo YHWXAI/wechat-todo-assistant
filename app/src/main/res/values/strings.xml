@@ -22,9 +22,13 @@
     <string name="edit_task">编辑待办</string>
     <string name="edit_task_saved">已更新待办</string>
     <string name="cancel">取消</string>
-    <string name="update_source">从 GitHub 获取最新发布，无需登录。</string>
-    <string name="checking_update">正在检查 GitHub 最新发布…</string>
-    <string name="downloading_update">正在下载 %1$s…</string>
+    <string name="update_source">从刺猬待办服务器获取新版，无需登录。</string>
+    <string name="checking_update">正在检查更新…</string>
+    <string name="downloading_update">正在下载 %1$s</string>
+    <string name="verifying_update">正在校验安装包…</string>
+    <string name="update_download_progress">安装包下载进度</string>
+    <string name="update_download_percent">%1$d%%</string>
+    <string name="update_download_size">%1$.1f MB / %2$.1f MB</string>
     <string name="group_monitoring">群聊识别设置</string>
     <string name="clipboard_title">剪贴板识别</string>
     <string name="clipboard_help">开启后，复制文字再打开助手，可选择保存为笔记或添加为待办。关闭后，助手不会读取剪贴板。</string>
