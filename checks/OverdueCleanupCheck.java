@@ -27,6 +27,11 @@ public final class OverdueCleanupCheck {
             if (TaskStore.markSubmitted(db, snapshot.get(1))) throw new AssertionError("completed");
             if (!TaskStore.markSubmitted(db, snapshot.get(10))) throw new AssertionError("submission");
             if (TaskStore.markSubmitted(db, snapshot.get(10))) throw new AssertionError("duplicate");
+            // Same-time tasks remain separate. Completed, withdrawn, undated and notified rows stay out.
+            var pending = TaskStore.pendingReminders(db);
+            if (pending.size()!=7 || pending.get(6).due()!=200 ||
+                    !pending.stream().map(TaskStore.PendingReminder::id).sorted().collect(java.util.stream.Collectors.toList())
+                            .equals(List.of(1L,5L,6L,7L,8L,10L,11L))) throw new AssertionError("pending schedule");
             if (!TaskStore.deleteOverdue(db,snapshot,100).equals(List.of(1L,10L))) throw new AssertionError();
             if (!TaskStore.deleteOverdue(db,snapshot,100).isEmpty()) throw new AssertionError();
             try (var c=db.rawQuery("SELECT _id FROM tasks ORDER BY _id",null)) {

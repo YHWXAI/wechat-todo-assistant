@@ -2,6 +2,16 @@ plugins {
     id 'com.android.application'
 }
 
+def accountPreview = providers.gradleProperty('accountPreview').map { it == 'true' }.getOrElse(false)
+def cloudDeviceTest = providers.gradleProperty('cloudDeviceTest').map { it == 'true' }.getOrElse(false)
+def cloudOrigin = providers.gradleProperty('cloudOrigin').getOrElse('')
+if (cloudOrigin && !(cloudOrigin ==~ /https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?/)) {
+    throw new GradleException('cloudOrigin must be an HTTPS origin without a path, such as https://api.example.com')
+}
+if (cloudDeviceTest && (accountPreview || !cloudOrigin)) {
+    throw new GradleException('cloudDeviceTest requires cloudOrigin and cannot run with accountPreview')
+}
+
 android {
     namespace 'com.wechattodo.assistant'
     compileSdk 35
@@ -11,8 +21,29 @@ android {
         applicationId 'com.wechattodo.assistant'
         minSdk 33
         targetSdk 35
-        versionCode 40
-        versionName '0.2.38'
+        // Keep the universal phone APK within the existing updater size limit.
+        ndk { abiFilters "arm64-v8a", "armeabi-v7a", "x86_64" }
+        versionCode 43
+        versionName '0.2.41'
+        buildConfigField 'boolean', 'ACCOUNT_PREVIEW', 'false'
+        buildConfigField 'String', 'CLOUD_ORIGIN', '"' + cloudOrigin + '"'
+    }
+
+    buildTypes {
+        debug {
+            manifestPlaceholders.accountPreviewName = '@string/app_name'
+            if (accountPreview) {
+                applicationIdSuffix '.accountqa'
+                versionNameSuffix '-account-qa'
+                buildConfigField 'boolean', 'ACCOUNT_PREVIEW', 'true'
+                buildConfigField 'String', 'CLOUD_ORIGIN', '"http://127.0.0.1:17455"'
+                manifestPlaceholders.accountPreviewName = '刺猬待办·账号测试'
+            } else if (cloudDeviceTest) {
+                applicationIdSuffix '.cloudqa'
+                versionNameSuffix '-cloud-qa'
+                manifestPlaceholders.accountPreviewName = '刺猬待办·云端测试'
+            }
+        }
     }
 
     buildFeatures {
@@ -23,4 +54,14 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    implementation files('libs/sherpa-onnx-2.0.3.aar')
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.24'
+}
+
+android.packaging.jniLibs {
+    useLegacyPackaging = true
+    excludes += ['**/libsherpa-onnx-c-api.so', '**/libsherpa-onnx-cxx-api.so']
 }

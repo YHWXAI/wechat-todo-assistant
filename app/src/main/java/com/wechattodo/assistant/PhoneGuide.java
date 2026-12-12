@@ -11,9 +11,9 @@ record PhoneGuide(String name, String steps) {
     static PhoneGuide forDevice(String brand, String manufacturer) {
         String id = (brand + " " + manufacturer).toLowerCase(Locale.ROOT);
         if (id.contains("xiaomi") || id.contains("redmi") || id.contains("poco"))
-            return new PhoneGuide("小米", "在应用信息中开启「自启动」，再将「省电策略」设为「无限制」，减少清理后台后漏提醒的情况。");
+            return new PhoneGuide("小米", "在应用信息中开启「自启动」。如果锁屏后提醒仍有延迟，再将「省电策略」设为「无限制」。");
         if (id.contains("samsung"))
-            return new PhoneGuide("三星", "在「电池」中选择「优化」。若仍有延迟，可改为「不受限制」，并检查应用是否在深度休眠列表中。");
+            return new PhoneGuide("三星", "后台受限或锁屏提醒延迟时，在「电池」中选择「不受限制」。如仍有延迟，请检查深度休眠应用列表。");
         if (id.contains("huawei") || id.contains("honor"))
             return new PhoneGuide(id.contains("honor") ? "荣耀" : "华为", "在系统设置中找到「应用启动管理」，将刺猬待办改为手动管理，允许自启动和后台活动。");
         if (id.contains("oppo") || id.contains("oneplus") || id.contains("realme"))

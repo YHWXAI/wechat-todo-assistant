@@ -16,19 +16,28 @@ public final class Reminders extends BroadcastReceiver {
     static final String CHANNEL = "task_due";
     private static final String FIRE = "com.wechattodo.assistant.REMIND";
 
-    static final String REPEAT="fixed_due",TEST="com.wechattodo.assistant.TEST";
+    static final String TEST="com.wechattodo.assistant.TEST";
     static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("alarm_state",0);}
     static void channels(Context c){
+        var settings = prefs(c);
+        if (settings.contains("history")) settings.edit().remove("history").apply();
         NotificationManager n=c.getSystemService(NotificationManager.class);
-        for(String id:new String[]{CHANNEL,REPEAT,Timers.CHANNEL}){
-            if(n.getNotificationChannel(id)!=null)continue;
-            boolean alarm=id.equals(Timers.CHANNEL);
-            NotificationChannel ch=new NotificationChannel(id,alarm?"倒计时结束":id.equals(REPEAT)?"固定提醒":"待办到期提醒",NotificationManager.IMPORTANCE_HIGH);
-            ch.enableVibration(true);
-            ch.setSound(alarm?Settings.System.DEFAULT_ALARM_ALERT_URI:Settings.System.DEFAULT_NOTIFICATION_URI,
-                new AudioAttributes.Builder().setUsage(alarm?AudioAttributes.USAGE_ALARM:AudioAttributes.USAGE_NOTIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
-            n.createNotificationChannel(ch);
+        final String name = "到期提醒";
+        NotificationChannel channel = n.getNotificationChannel(CHANNEL);
+        if (channel == null || !name.contentEquals(channel.getName())) {
+            NotificationChannel merged = new NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_HIGH);
+            merged.setDescription("待办、固定提醒和倒计时结束时通知");
+            merged.enableVibration(true);
+            merged.setSound(Settings.System.DEFAULT_NOTIFICATION_URI, new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+            n.createNotificationChannel(merged);
+        }
+        if (!settings.getBoolean("channelsMerged", false)) {
+            for (String legacy : new String[]{"fixed_due", "timer_end"}) {
+                if (n.getNotificationChannel(legacy) != null) n.deleteNotificationChannel(legacy);
+            }
+            settings.edit().putBoolean("channelsMerged", true).apply();
         }
     }
     static boolean canNotify(Context c){channels(c);return allowed(c,CHANNEL);}
@@ -37,12 +46,6 @@ public final class Reminders extends BroadcastReceiver {
         NotificationChannel ch=n.getNotificationChannel(id);
         return n.areNotificationsEnabled()&&ch!=null&&ch.getImportance()!=NotificationManager.IMPORTANCE_NONE;
     }
-    static String sound(Context c,String id){
-        if(!allowed(c,id))return "未开启";
-        NotificationChannel ch=c.getSystemService(NotificationManager.class).getNotificationChannel(id);
-        if(ch.getSound()==null||ch.getImportance()<NotificationManager.IMPORTANCE_DEFAULT)return "静音";
-        return id.equals(Timers.CHANNEL)?"闹钟铃声":"提示音已设置";
-    }
     enum Destination { APP, CHANNEL, EXACT, BACKGROUND, NONE }
     record Issue(String message, Destination destination, String channel) {}
 
@@ -50,50 +53,50 @@ public final class Reminders extends BroadcastReceiver {
         return c.getSystemService(NotificationManager.class).areNotificationsEnabled();
     }
 
+    enum Background {
+        RESTRICTED("后台受限"), OPTIMIZED("系统优化中"), EXEMPT("已允许后台运行");
+        final String label;
+        Background(String label){this.label=label;}
+    }
+
+    static Background background(Context c){
+        if(backgroundRestricted(c))return Background.RESTRICTED;
+        return c.getSystemService(android.os.PowerManager.class).isIgnoringBatteryOptimizations(c.getPackageName())
+                ?Background.EXEMPT:Background.OPTIMIZED;
+    }
+
     static boolean backgroundRestricted(Context c) {
         return c.getSystemService(ActivityManager.class).isBackgroundRestricted();
+    }
+
+    static void warnIfUnavailable(Context c,String channel){
+        channels(c);
+        String message=!allowed(c,channel)?"通知未开启，请在设置中允许该提醒":
+            !c.getSystemService(AlarmManager.class).canScheduleExactAlarms()?"未允许准时提醒，通知可能延迟":null;
+        if(message!=null)android.widget.Toast.makeText(c,message,android.widget.Toast.LENGTH_LONG).show();
     }
 
     static Issue issue(Context c) {
         if (!appEnabled(c)) return new Issue("通知未开启，点击允许通知", Destination.APP, null);
         channels(c);
-        Issue muted = null;
-        for (String id : new String[]{CHANNEL, REPEAT, Timers.CHANNEL}) {
-            String name = id.equals(CHANNEL) ? "待办提醒" : id.equals(REPEAT) ? "固定提醒" : "倒计时结束";
-            String state = sound(c, id);
-            if (state.equals("未开启")) return new Issue(name + "通知未开启", Destination.CHANNEL, id);
-            if (muted == null && state.equals("静音"))
-                muted = new Issue(name + "已静音", Destination.CHANNEL, id);
-        }
+
+        if (!allowed(c, CHANNEL)) return new Issue("到期提醒未开启", Destination.CHANNEL, CHANNEL);
         if (!c.getSystemService(AlarmManager.class).canScheduleExactAlarms())
             return new Issue("未开启精确提醒，提醒可能延迟", Destination.EXACT, null);
         if (backgroundRestricted(c))
             return new Issue("后台运行受限，请在电池设置中允许后台运行", Destination.BACKGROUND, null);
         int missing = prefs(c).getInt("unregistered", 0);
         if (missing > 0) return new Issue(missing + " 个提醒时间暂未登记", Destination.NONE, null);
-        return muted == null ? new Issue("", Destination.NONE, null) : muted;
+        return new Issue("", Destination.NONE, null);
     }
-    static synchronized boolean post(Context c,String kind,long due,String channel,Runnable send){
-        long now=System.currentTimeMillis();String result="通知未开启";
-        boolean submitted = false;
-        if (allowed(c, channel)) {
-            try {
-                send.run();
-                submitted = true;
-                result = "已提交通知";
-            } catch (RuntimeException error) {
-                result = "提交失败";
-            }
+    static boolean post(Context c, String channel, Runnable send) {
+        if (!allowed(c, channel)) return false;
+        try {
+            send.run();
+            return true;
+        } catch (RuntimeException error) {
+            return false;
         }
-        String line=now+"|"+kind+"|"+due+"|"+result+"|"+sound(c,channel);
-        StringBuilder out=new StringBuilder(line);int count=1;
-        for(String old:history(c).split("\n"))if(!old.isEmpty()&&count++<200)out.append('\n').append(old);
-        prefs(c).edit().putString("history",out.toString()).apply();
-        return submitted;
-    }
-    static String history(Context c){
-        long min=System.currentTimeMillis()-7L*86400000;
-        return ReminderHistory.recent(prefs(c).getString("history",""),min);
     }
     static PendingIntent alarm(Context c,long time){
         Intent i=new Intent(c,Reminders.class).setAction(FIRE);
@@ -154,16 +157,19 @@ public final class Reminders extends BroadcastReceiver {
 
     static void test(Context c){
         long at=System.currentTimeMillis()+10000;
-        Intent i=new Intent(c,Reminders.class).setAction(TEST).putExtra("due",at);
+        Intent i=new Intent(c,Reminders.class).setAction(TEST).setData(android.net.Uri.parse("hedgehog://test/"+CHANNEL));
         register(c,at,PendingIntent.getBroadcast(c,9,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));
     }
     @Override public void onReceive(Context c,Intent i){
         String action=i.getAction();channels(c);
         if(Timers.ACTION.equals(action)){Timers.receive(c,i);return;}
         if(TEST.equals(action)){
-            post(c,"测试提醒",i.getLongExtra("due",0),CHANNEL,()->c.getSystemService(NotificationManager.class).notify(787,
-                new Notification.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_reminder).setContentTitle("刺猬待办 · 测试提醒")
-                .setContentText("请检查是否听到提示音和振动").setAutoCancel(true).build()));
+            String id=CHANNEL;
+            String name=c.getSystemService(NotificationManager.class).getNotificationChannel(id).getName().toString();
+            // Exercise the real channel once without starting a looping timer or creating a task.
+            post(c,id,()->c.getSystemService(NotificationManager.class).notify(id,787,
+                new Notification.Builder(c,id).setSmallIcon(R.drawable.ic_reminder).setContentTitle(name+" · 测试")
+                .setContentText("请核对声音、振动和通知显示").setAutoCancel(true).build()));
             TaskStore.signalChange(c);return;
         }
         if(Intent.ACTION_TIMEZONE_CHANGED.equals(action)||Intent.ACTION_TIME_CHANGED.equals(action))Utilities.resetTimes(c);
@@ -179,7 +185,18 @@ public final class Reminders extends BroadcastReceiver {
         }
         reconcile(c,true);
     }
-    static void scheduleNext(Context c){reconcile(c,false);}
+    private static final java.util.concurrent.atomic.AtomicBoolean cold = new java.util.concurrent.atomic.AtomicBoolean(true);
+    private static final java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.atomic.AtomicBoolean queued=new java.util.concurrent.atomic.AtomicBoolean();
+    static void refreshOnResume(Context context){
+        Context app=context.getApplicationContext();
+        if(!queued.compareAndSet(false,true))return;
+        worker.execute(()->{
+            queued.set(false);
+            scheduleNext(app);
+        });
+    }
+    static void scheduleNext(Context c){reconcile(c,cold.getAndSet(false));}
     static synchronized void reconcile(Context c,boolean force){
         channels(c);
         long now=System.currentTimeMillis();
@@ -187,6 +204,15 @@ public final class Reminders extends BroadcastReceiver {
         java.util.Map<Utilities.Item,Utilities.Item> due=new java.util.LinkedHashMap<>();
         java.util.TreeSet<Long> times=new java.util.TreeSet<>();
         for(Utilities.Item i:Utilities.list(c,true)){
+            long pending=Utilities.prefs(c).getLong("pending:"+i.id(),0);
+            if(pending>0 && now-pending>15*60_000L){
+                synchronized(Utilities.class){
+                    String key="pending:"+i.id();
+                    if(Utilities.prefs(c).getLong(key,0)==pending)Utilities.prefs(c).edit().remove(key).apply();
+                }
+            }
+            if(ReminderPolicy.retry(pending,now) && allowed(c,CHANNEL))
+                due.put(new Utilities.Item(i.id(),i.title(),i.detail(),i.days(),true,pending,i.origin()),i);
             if(!i.enabled())continue;
             Utilities.Item current=i;
             if (i.at() <= now) {
@@ -227,13 +253,16 @@ public final class Reminders extends BroadcastReceiver {
         }
         clockSlots.retainAll(next);
         state.edit().putInt("unregistered", times.size()-next.size()).putStringSet("slots", next)
-                .putStringSet("clockSlots", clockSlots).putBoolean("exact", exact).putString("history", history(c)).apply();
+                .putStringSet("clockSlots", clockSlots).putBoolean("exact", exact).apply();
+        cold.set(false);
         if(force)for(var t:Timers.list(c))Timers.schedule(c,t);
 
         due.forEach((item, nextItem) -> {
             synchronized (Utilities.class) {
-                if (Utilities.current(c, nextItem))
-                    post(c, "固定提醒", item.at(), REPEAT, () -> Utilities.notifyDue(c, item));
+                String key="pending:"+item.id();
+                if (Utilities.current(c,nextItem) && Utilities.prefs(c).getLong(key,0)==item.at()
+                        && post(c,CHANNEL,()->Utilities.notifyDue(c,item)))
+                    Utilities.prefs(c).edit().remove(key).apply();
             }
         });
         boolean changed=!due.isEmpty();
@@ -249,7 +278,7 @@ public final class Reminders extends BroadcastReceiver {
             }
             TaskStore.Task current = store.pendingAt(t.id(), t.due());
             if (current == null) continue;
-            if (post(c, "待办提醒", current.due(), CHANNEL, () -> show(c, current))) {
+            if (post(c, CHANNEL, () -> show(c, current))) {
                 changed |= store.markReminded(current);
             }
         }

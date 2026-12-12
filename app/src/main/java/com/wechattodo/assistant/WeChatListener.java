@@ -21,6 +21,35 @@ import com.wechattodo.assistant.MonitoringRules.App;
 import com.wechattodo.assistant.MonitoringRules.Channel;
 
 public final class WeChatListener extends NotificationListenerService {
+    static final String STATUS_CHANGED="com.wechattodo.assistant.LISTENER_STATUS";
+    private static volatile WeChatListener active;
+    static boolean connected(){return active!=null;}
+
+    private static long retryAfter;
+    static synchronized void reconnect(android.content.Context c){
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(connected() || now<retryAfter || !PermissionGuide.listenerGranted(c))return;
+        retryAfter=now+60_000;
+        try { requestRebind(new android.content.ComponentName(c,WeChatListener.class)); }
+        catch(SecurityException ignored){ /* Permission changed during the check. */ }
+    }
+
+    private void updateConnection(boolean connected){
+        if(!connected&&active!=this)return;
+        active=connected?this:null;
+        sendBroadcast(new android.content.Intent(STATUS_CHANGED).setPackage(getPackageName()));
+    }
+
+    @Override public void onListenerConnected(){
+        super.onListenerConnected();
+        updateConnection(true);
+    }
+
+    @Override public void onDestroy(){
+        updateConnection(false);
+        super.onDestroy();
+    }
+
     static final String WECHAT = App.WECHAT.packageName;
     private static final long RECENT_MESSAGE = 5 * 60_000L;
     private static final Pattern WECHAT_COUNT_PREFIX = Pattern.compile(
@@ -57,9 +86,11 @@ public final class WeChatListener extends NotificationListenerService {
 
     @Override
     public void onListenerDisconnected() {
+        updateConnection(false);
         observed.clear();
         previews.clear();
         super.onListenerDisconnected();
+        reconnect(this);
     }
 
     @Override

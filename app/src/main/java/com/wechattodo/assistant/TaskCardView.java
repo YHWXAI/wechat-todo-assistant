@@ -1,6 +1,5 @@
 package com.wechattodo.assistant;
 
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Paint;
@@ -15,9 +14,6 @@ import android.text.TextUtils;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
 import android.view.Gravity;
-import android.view.MotionEvent;
-import android.view.ViewConfiguration;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -28,7 +24,7 @@ import java.time.ZoneId;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
-final class TaskCardView extends FrameLayout {
+final class TaskCardView extends SwipeCardLayout {
     enum Mode { COLLAPSED, EXPANDED }
 
     private static final int INK = SoftSurface.INK;
@@ -38,10 +34,6 @@ final class TaskCardView extends FrameLayout {
     private static final Pattern COUNTDOWN_NUMBERS = Pattern.compile("[0-9]+");
     private final TaskStore.Task task;
     private final LinearLayout content;
-    private final LinearLayout swipeActions;
-    private final int swipeWidth;
-    private final int touchSlop;
-    private final Consumer<TaskCardView> onSwipeStarted;
     private final FrameLayout iconTile;
     private final TextView preview;
     private final TextView body;
@@ -55,21 +47,12 @@ final class TaskCardView extends FrameLayout {
     private Mode mode;
     private boolean clockOnly;
     private final TextView sender;
-    private boolean swipeOpen;
-    private boolean trackingSwipe;
-    private boolean swiping;
-    private float downX;
-    private float downY;
-    private float initialOffset;
 
     TaskCardView(Context context, TaskStore.Task task, TaskCardSource source, Drawable applicationIcon,
                  Mode mode, Runnable delete, Runnable postpone, Runnable complete,
                  Consumer<TaskCardView> onSwipeStarted) {
         super(context);
         this.task = task;
-        this.onSwipeStarted = onSwipeStarted;
-        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-        swipeWidth = dp(180);
         int color = SoftSurface.BG;
         setElevation(0);
         setOutlineSpotShadowColor(0xff84948b);
@@ -77,19 +60,14 @@ final class TaskCardView extends FrameLayout {
         setClipToOutline(true);
         setFocusable(true);
 
-        swipeActions = new LinearLayout(context);
-        swipeActions.setLayoutDirection(LAYOUT_DIRECTION_LTR);
-        addSwipeAction(R.string.task_card_complete, complete, 0xff448cca, !task.done());
-        addSwipeAction(R.string.task_card_postpone, postpone, 0xffd99530, !task.done());
-        addSwipeAction(R.string.task_card_delete, delete, 0xffe56661, true);
-        swipeActions.setVisibility(INVISIBLE);
-        swipeActions.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        addView(swipeActions, new FrameLayout.LayoutParams(swipeWidth, LayoutParams.MATCH_PARENT, getLayoutDirection()==LAYOUT_DIRECTION_RTL ? Gravity.START : Gravity.END));
+        addSwipeAction(context.getText(R.string.task_card_complete), complete, ACTION_BLUE, !task.done());
+        addSwipeAction(context.getText(R.string.task_card_postpone), postpone, ACTION_AMBER, !task.done());
+        addSwipeAction(context.getText(R.string.task_card_delete), delete, ACTION_RED, true);
 
         content = column();
         content.setDuplicateParentStateEnabled(true);
         content.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24225138), new ColorDrawable(color), null));
-        addView(content, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        setSwipeContent(content, () -> onSwipeStarted.accept(this));
 
         LinearLayout header = new LinearLayout(context);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -152,8 +130,8 @@ final class TaskCardView extends FrameLayout {
         countdown.setEllipsize(TextUtils.TruncateAt.END);
         countdown.setMaxWidth(dp(128));
         addBelow(times, countdown, 2);
-        CharSequence expandedText=task.body();
-        if(task.title()!=null&&!task.title().isBlank()&&!task.body().equals(task.title())){
+        CharSequence expandedText=task.body().isBlank()?task.display():task.body();
+        if(TaskText.hasSeparateTitle(task.title(),task.body())){
             android.text.SpannableString full=new android.text.SpannableString(task.title()+"\n"+task.body());
             full.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),0,task.title().length(),0);
             expandedText=full;
@@ -222,94 +200,10 @@ final class TaskCardView extends FrameLayout {
     }
 
     @Override
-    public boolean dispatchTouchEvent(MotionEvent event) {
-        int type = event.getActionMasked();
-        if (type == MotionEvent.ACTION_DOWN) {
-            downX = event.getX();
-            downY = event.getY();
-            initialOffset = content.getTranslationX();
-            // Horizontal gestures inside the attachment strip scroll images, not task actions.
-            trackingSwipe = photos==null || downY<content.getTop()+photos.getTop()
-                    || downY>content.getTop()+photos.getBottom();
-        } else if (type == MotionEvent.ACTION_MOVE && event.getPointerCount() == 1) {
-            float dx = event.getX() - downX;
-            float dy = Math.abs(event.getY() - downY);
-            if (trackingSwipe && Math.max(Math.abs(dx), dy) > touchSlop) {
-                trackingSwipe = false;
-                if (Math.abs(dx) > dy) {
-                    swiping = true;
-                    getParent().requestDisallowInterceptTouchEvent(true);
-                    onSwipeStarted.accept(this);
-                    content.animate().cancel();
-                    swipeActions.setVisibility(VISIBLE);
-                }
-            }
-            if (swiping) content.setTranslationX(Math.max(-swipeWidth, Math.min(0, initialOffset + dx)));
-        } else if (type == MotionEvent.ACTION_POINTER_DOWN) {
-            trackingSwipe = false;
-        }
-
-        boolean handled = super.dispatchTouchEvent(event);
-        if (type == MotionEvent.ACTION_UP || type == MotionEvent.ACTION_CANCEL) {
-            trackingSwipe = false;
-            if (swiping) {
-                swiping = false;
-                float reveal = -content.getTranslationX();
-                boolean open = type == MotionEvent.ACTION_CANCEL ? swipeOpen
-                        : reveal >= swipeWidth * (swipeOpen ? 2f / 3 : 1f / 3);
-                settleSwipe(open);
-            }
-        }
-        return handled;
-    }
-
-    @Override
-    public boolean onInterceptTouchEvent(MotionEvent event) {
-        return swiping || super.onInterceptTouchEvent(event);
-    }
-
-    @Override
-    public boolean onTouchEvent(MotionEvent event) {
-        if (!swiping) return super.onTouchEvent(event);
-        cancelLongPress();
-        setPressed(false);
-        return true;
-    }
-
-    boolean closeSwipe() {
-        if (!swipeOpen) return false;
-        settleSwipe(false);
-        return true;
-    }
-
-    private void settleSwipe(boolean open) {
-        swipeOpen = open;
-        swipeActions.setImportantForAccessibility(open
-                ? IMPORTANT_FOR_ACCESSIBILITY_AUTO : IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        float target = open ? -swipeWidth : 0;
-        content.animate().cancel();
-        if (content.getTranslationX() == target || !ValueAnimator.areAnimatorsEnabled()) {
-            content.setTranslationX(target);
-            swipeActions.setVisibility(open ? VISIBLE : INVISIBLE);
-            return;
-        }
-        content.animate().translationX(target).setDuration(180).setInterpolator(new DecelerateInterpolator())
-                .withEndAction(() -> swipeActions.setVisibility(swipeOpen ? VISIBLE : INVISIBLE)).start();
-    }
-
-    private void addSwipeAction(int label, Runnable listener, int color, boolean enabled) {
-        Button button = action(label, () -> {
-            if (closeSwipe()) listener.run();
-        });
-        button.setTextColor(0xFFFFFFFF);
-        button.setTextSize(14);
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setPadding(0, 0, 0, 0);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), new ColorDrawable(color), null));
-        button.setEnabled(enabled);
-        if (!enabled) button.setAlpha(0.55f);
-        swipeActions.addView(button, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
+    boolean canStartSwipe(float y) {
+        // Horizontal gestures on attachments scroll the images.
+        return photos == null || y < content.getTop() + photos.getTop()
+                || y > content.getTop() + photos.getBottom();
     }
 
     TaskStore.Task task(){return task;}

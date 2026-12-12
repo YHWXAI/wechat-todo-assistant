@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="cloud_status_with_notes">%1$s · 已包含笔记</string>
+    <string name="cloud_status_local_notes">%1$s · 新笔记保存在本机</string>
+    <string name="cloud_restore_summary">日常及工作待办 %1$d 项\n固定提醒 %2$d 项\n笔记 %3$d 条\n\n恢复时会与本机已有内容合并。恢复后请检查提醒权限。</string>
     <string name="app_name">刺猬待办</string>
     <string name="settings_title">设置</string>
     <string name="nav_home">首页</string>
@@ -75,4 +78,6 @@
     <string name="timer_row_duration">%1$s%2$s\u0020\u0020\u0020›</string>
     <string name="suggested_day">建议提醒 · %1$s</string>
     <string name="suggested_clock">%1$s%2$s</string>
+    <string name="voice_input">按住说话</string>
+    <string name="select_reminder_time">选择提醒时间</string>
 </resources>

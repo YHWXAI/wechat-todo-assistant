@@ -24,7 +24,9 @@ final class NoteLock {
     }
     void first(Runnable ok){
         if(prefs.getBoolean("asked",false)){ok.run();return;}
-        new ThemeUi.Builder(a).setTitle("开启笔记锁？").setMessage("笔记仅保存在本机。可设置 4 位密码，支持的设备还可使用指纹或人脸解锁。")
+        String storage = CloudSync.notesEnabled(a) ? "此设备已开启笔记同步。"
+                : "未开启笔记同步时，新笔记保存在本机。";
+        new ThemeUi.Builder(a).setTitle("开启笔记锁？").setMessage(storage + "可设置 4 位密码，支持的设备还可使用指纹或人脸解锁。")
           .setNegativeButton("暂不开启",(d,i)->{prefs.edit().putBoolean("asked",true).apply();ok.run();})
           .setPositiveButton("开启",(d,i)->pin(true,null,ok)).setOnCancelListener(d->a.finish()).show();
     }

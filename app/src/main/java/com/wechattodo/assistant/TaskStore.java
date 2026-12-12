@@ -47,7 +47,7 @@ final class TaskStore extends SQLiteOpenHelper {
     }
 
     private TaskStore(Context context) {
-        super(context, "tasks.db", null, 9);
+        super(context, "tasks.db", null, 10);
     }
 
     @Override
@@ -59,10 +59,12 @@ final class TaskStore extends SQLiteOpenHelper {
         database.execSQL("CREATE TABLE seen (fingerprint TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)");
         createNotificationHistory(database);
         addRevisionFields(database);
+        cloudIdentity(database);
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase database, int previous, int current) {
+        if (previous < 10) cloudIdentity(database);
         if(previous<9)database.execSQL("ALTER TABLE tasks ADD COLUMN title TEXT");
         if (previous < 4 && current >= 4) {
             database.execSQL("ALTER TABLE tasks ADD COLUMN manual_category TEXT");
@@ -78,6 +80,11 @@ final class TaskStore extends SQLiteOpenHelper {
             // This table held temporary fingerprints from the former screen reader.
             database.execSQL("DROP TABLE IF EXISTS chat_seen");
         }
+    }
+
+    private static void cloudIdentity(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN cloud_id TEXT");
+        db.execSQL("CREATE UNIQUE INDEX task_cloud_id ON tasks(cloud_id)");
     }
 
     private static void addRevisionFields(SQLiteDatabase db) {
@@ -222,6 +229,7 @@ final class TaskStore extends SQLiteOpenHelper {
         ContentValues values = new ContentValues();
         values.put("source", source);
         values.put("body", body);
+        if(MANUAL_SOURCE.equals(source)&&origin==null)values.put("title",TaskText.title(body));
         values.put("due", due);
         if (category != null) values.put("manual_category", category.name());
         if (origin != null) {
@@ -239,16 +247,43 @@ final class TaskStore extends SQLiteOpenHelper {
     }
 
     List<Task> list(boolean sortByDeadline) {
-        return query("withdrawn = 0", sortByDeadline ? "done, due IS NULL, due, _id DESC" : "done, _id DESC");
+        return query("withdrawn = 0", taskOrder(sortByDeadline));
     }
 
-    List<Task> pendingReminders() {
-        return query(PENDING, "due");
+    List<Task> dashboardTasks(boolean sortByDeadline, long start, long end) {
+        return query("withdrawn = 0 AND (done = 0 OR (due >= ? AND due < ?))",
+                new String[]{Long.toString(start), Long.toString(end)}, taskOrder(sortByDeadline));
+    }
+
+    private static String taskOrder(boolean sortByDeadline) {
+        return sortByDeadline ? "done, due IS NULL, due, _id DESC" : "done, _id DESC";
+    }
+
+    record PendingReminder(long id, long due) {}
+
+    List<PendingReminder> pendingReminders() {
+        return pendingReminders(getReadableDatabase());
+    }
+
+    // Scheduling needs only identity and time. Delivery rechecks pendingAt before posting.
+    static List<PendingReminder> pendingReminders(SQLiteDatabase db) {
+        List<PendingReminder> result = new ArrayList<>();
+        try (Cursor cursor = db.query("tasks", new String[]{"_id", "due"}, PENDING,
+                null, null, null, "due")) {
+            while (cursor.moveToNext()) {
+                result.add(new PendingReminder(cursor.getLong(0), cursor.getLong(1)));
+            }
+        }
+        return result;
     }
 
     private List<Task> query(String selection, String order) {
+        return query(selection, null, order);
+    }
+
+    private List<Task> query(String selection, String[] selectionArgs, String order) {
         List<Task> tasks = new ArrayList<>();
-        try (Cursor cursor = getReadableDatabase().query("tasks", COLUMNS, selection, null,
+        try (Cursor cursor = getReadableDatabase().query("tasks", COLUMNS, selection, selectionArgs,
                 null, null, order)) {
             while (cursor.moveToNext()) {
                 tasks.add(read(cursor));
@@ -332,6 +367,7 @@ final class TaskStore extends SQLiteOpenHelper {
             if (task.body().equals(text) && !deadlineChanged) return false;
             ContentValues values = new ContentValues();
             values.put("body", text);
+            if(!task.body().equals(text))values.put("title",TaskText.title(text));
             values.put("due", due);
             if (task.originalBody() == null) values.put("original_body", task.body());
             if (deadlineChanged) values.put("reminded", 0);
@@ -345,6 +381,7 @@ final class TaskStore extends SQLiteOpenHelper {
 
     static void signalChange(Context context) {
         context.sendBroadcast(new Intent(CHANGED).setPackage(context.getPackageName()));
+        CloudSync.schedule(context);
     }
 
     private static Task read(Cursor cursor) {

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppPageTheme" parent="AppTheme">
+        <item name="android:windowAnimationStyle">@style/AppPageWindowAnimations</item>
+    </style>
+
+    <style name="AppPageWindowAnimations" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/page_window_instant</item>
+        <item name="android:activityOpenExitAnimation">@anim/page_window_instant</item>
+        <item name="android:activityCloseEnterAnimation">@anim/page_window_instant</item>
+        <item name="android:activityCloseExitAnimation">@anim/page_window_instant</item>
+    </style>
+</resources>

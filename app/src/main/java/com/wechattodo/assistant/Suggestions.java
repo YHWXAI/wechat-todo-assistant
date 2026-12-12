@@ -64,14 +64,25 @@ public final class Suggestions extends BroadcastReceiver {
             if(k.startsWith("expires:") && p.getLong(k,0)<=now)finish(c,k.substring(8));
         }
     }
+    static void ensureChannel(Context c){
+        var manager=c.getSystemService(NotificationManager.class);
+        NotificationChannel channel=manager.getNotificationChannel(CHANNEL);
+        if(channel==null){
+            channel=new NotificationChannel(CHANNEL,"添加待办提示",NotificationManager.IMPORTANCE_HIGH);
+            channel.setSound(null,null);
+            channel.enableVibration(false);
+        }else if("添加待办提示".contentEquals(channel.getName())){
+            return;
+        }else{
+            channel.setName("添加待办提示");
+        }
+        manager.createNotificationChannel(channel);
+    }
     static void offer(Context c,String label,TaskStore.Origin origin,String original,String body,String message,
                       long received,long stamp,SuggestionPolicy.Plan plan){
+        ensureChannel(c);
+        if(!Reminders.allowed(c,CHANNEL))return;
         var manager=c.getSystemService(NotificationManager.class);
-        NotificationChannel channel=new NotificationChannel(CHANNEL,"智能待办建议",NotificationManager.IMPORTANCE_HIGH);
-        channel.setSound(null,null);
-        channel.enableVibration(false);
-        manager.createNotificationChannel(channel);
-        if(!manager.areNotificationsEnabled()||manager.getNotificationChannel(CHANNEL).getImportance()==0)return;
         var p=prefs(c);
         long now=System.currentTimeMillis(), due=plan.due();
         prune(c);

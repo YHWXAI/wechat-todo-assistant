@@ -1,0 +1,8 @@
+Mandarin streaming Zipformer 14M, Apache License 2.0 (LICENSE).
+https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23/tree/204ad334e2e683fd295359930cc16fc0432a23ac
+The three epoch-99-avg-1.int8.onnx files were renamed encoder, decoder and joiner.
+sherpa-onnx 2.0.3, Apache License 2.0 (LICENSE).
+https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar
+SHA256 4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50
+ONNX Runtime, Microsoft, MIT License (ORT).
+Kotlin standard library, JetBrains, Apache License 2.0.

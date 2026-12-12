@@ -20,12 +20,19 @@ import static com.wechattodo.assistant.BottomNavigation.Tab;
 import static com.wechattodo.assistant.NoteStore.Note;
 
 public final class NotesActivity extends Activity {
+    private final VoiceInput voiceInput=new VoiceInput(this);
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);
+        voiceInput.permission(code,results);
+    }
+
     static final int M=-1,W=-2,MUTED=0xff606e66;
     Map<String,String> categories;
     static final class Draft {
         String title="",body="",source="",category;
         long id,time;
         boolean task,pinned,dirty;
+        String originalBody,initialText,sharedSubject;
         final Photos photos=new Photos();
         Long due;
     }
@@ -43,6 +50,7 @@ public final class NotesActivity extends Activity {
     private int openGeneration;
     private boolean stopped, opening;
     private List<Note> loadedNotes = List.of();
+    private SwipeCardLayout openNoteCard;
     private boolean saveNote(Note note) {
         try {
             store.save(note);
@@ -70,9 +78,9 @@ public final class NotesActivity extends Activity {
     // Keep potentially long text out of the activity transaction and saved-instance bundle.
     static final Map<String,Draft> incoming=new HashMap<>();
     static void open(Activity a,String body,String subject,String source,long time,TaskStore.Task task){
-        Draft d=new Draft();d.body=body;d.source=source;d.time=time;
+        Draft d=new Draft();d.body=body;d.source=source;d.time=time;d.sharedSubject=subject;
         d.title=task==null?new ImportText(body,subject).title():Objects.toString(task.title(),"");
-        if(task!=null){d.id=task.id();d.task=true;d.due=task.due();d.category=task.category()==TaskCategory.WORK?"工作":"日常";}
+        if(task!=null){d.originalBody=body;d.initialText=d.body=TaskText.editable(d.title,body);d.id=task.id();d.task=true;d.due=task.due();d.category=task.category()==TaskCategory.WORK?"工作":"日常";}
         String key=UUID.randomUUID().toString();incoming.put(key,d);
         a.startActivityForResult(new Intent(a,NotesActivity.class).putExtra("draft",key),710);
     }
@@ -122,7 +130,6 @@ public final class NotesActivity extends Activity {
                     String day=getIntent().getStringExtra("day");
                     if(day!=null)d.due=LocalDate.parse(day).atTime(18,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
                 }
-                if(getIntent().hasExtra("speech"))applyVoice(d,VoiceActivity.read(getIntent()));
             }
         }
         LinearLayout root=box(false);root.setBackgroundColor(SoftSurface.BG);
@@ -142,6 +149,20 @@ public final class NotesActivity extends Activity {
         nav.select(Tab.NOTES);root.addView(nav,M,nav.heightWithInset(0));setContentView(root);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0,this::back);
         if(state.choosing)choose();else enter();
+        if (opening) waitForInitialContent(root);
+    }
+
+    private void waitForInitialContent(View root) {
+        long deadline = android.os.SystemClock.uptimeMillis() + 100;
+        root.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                // Keep the preceding window visible while the local store initializes.
+                if (opening && android.os.SystemClock.uptimeMillis() < deadline) return false;
+                root.getViewTreeObserver().removeOnPreDrawListener(this);
+                return true;
+            }
+        });
     }
     void route(String s){setResult(RESULT_OK,new Intent().putExtra("route",s));finish();}
     void discard(Runnable next){
@@ -199,12 +220,13 @@ public final class NotesActivity extends Activity {
         Draft d=state.draft;
         LinearLayout l=box(false);l.setPadding(dp(24),dp(12),dp(24),dp(16));
         TextView title=text("保存到刺猬待办",19,true);title.setGravity(17);l.addView(title,M,dp(48));
-        TextView preview=text(d.title+"\n"+d.body,15,false);preview.setMaxLines(6);preview.setEllipsize(TextUtils.TruncateAt.END);
+        TextView preview=text(TaskText.editable(d.sharedSubject,d.body),15,false);preview.setMaxLines(6);preview.setEllipsize(TextUtils.TruncateAt.END);
         ThemeUi.field(preview);gap(l,preview,10);
         for(boolean task:new boolean[]{false,true}){
             TextView t=action(task?"添加为待办":"保存为笔记",()->{
                 modal.dismiss();state.choosing=false;d.task=task;
                 if(task){
+                    d.title="";
                     String s=d.body.strip();if(s.length()>2000)s=s.substring(0,2000);
                     TaskRules.Match match=TaskRules.notificationTask(s);
                     if(match!=null)d.due=TaskRules.clipboardDeadline(s,match,Instant.ofEpochMilli(d.time).atZone(ZoneId.systemDefault()),System.currentTimeMillis());
@@ -228,49 +250,110 @@ public final class NotesActivity extends Activity {
     String date(long t,String pattern){return DateTimeFormatter.ofPattern(pattern).format(Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()));}
     private void applyVoice(Draft d,VoiceDraft voice){
         boolean empty=d.body.isBlank();
-        if(empty&&d.title.isBlank())d.title=voice.title;
+        if(!d.task&&empty&&d.title.isBlank())d.title=voice.title;
         d.body=empty?voice.body:d.body+"\n"+voice.body;
         if(d.task&&voice.due!=null)d.due=voice.due;
         d.dirty=true;
     }
 
+    private View reminderTimeRow(Draft draft){
+        LinearLayout row=box(true);
+        GradientDrawable surface=new GradientDrawable();
+        surface.setCornerRadius(dp(16));
+        surface.setColor(0xffe1e9d1);
+        row.setBackground(surface);
+        row.setClipToOutline(true);
+        TextView time=action("",()->{});
+        time.setTextSize(17);
+        time.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        time.setMinHeight(dp(54));
+        time.setPadding(dp(18),dp(6),dp(15),dp(6));
+        time.setCompoundDrawablePadding(dp(12));
+        var clock=getDrawable(R.drawable.home_clock).mutate();
+        clock.setTint(GREEN);
+        var arrow=getDrawable(R.drawable.home_chevron).mutate();
+        arrow.setTint(GREEN);
+        time.setCompoundDrawablesRelativeWithIntrinsicBounds(clock,null,arrow,null);
+        TextView clear=action("×",()->{});
+        clear.setTextSize(24);
+        clear.setContentDescription("清除提醒时间");
+        for(TextView button:new TextView[]{time,clear}){
+            button.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x2256612c),null,null));
+        }
+        Runnable show=()->{
+            boolean set=draft.due!=null;
+            String value=getString(R.string.select_reminder_time);
+            if(set){
+                ZonedDateTime at=Instant.ofEpochMilli(draft.due).atZone(ZoneId.systemDefault());
+                LocalDate today=LocalDate.now();
+                String day=at.toLocalDate().equals(today)?"今天":at.toLocalDate().equals(today.plusDays(1))?"明天":
+                        date(draft.due,at.getYear()==today.getYear()?"M月d日":"yyyy年M月d日");
+                value=day+"  "+date(draft.due,"HH:mm")+" 提醒";
+            }
+            time.setText(value);
+            clear.setVisibility(set?View.VISIBLE:View.GONE);
+        };
+        time.setOnClickListener(v->{
+            ZonedDateTime now=ZonedDateTime.now();
+            ZonedDateTime initial=draft.due==null||draft.due<System.currentTimeMillis()
+                    ?now.plusHours(1):Instant.ofEpochMilli(draft.due).atZone(now.getZone());
+            new DeadlinePickerDialog(this,initial,now.toLocalDate()).show(t->{
+                draft.due=t;draft.dirty=true;show.run();
+            },getString(R.string.select_reminder_time));
+        });
+        clear.setOnClickListener(v->{draft.due=null;draft.dirty=true;show.run();});
+        row.addView(time,new LinearLayout.LayoutParams(0,W,1));
+        row.addView(clear,dp(50),dp(52));
+        show.run();
+        return row;
+    }
+
     void editor(){
         Draft d=state.draft;categories=d.task?Map.of():store.categories();page.removeAllViews();
         nav.enabled(false);PageHeader header=new PageHeader(this);addBack(header,"返回",this::back);
-        header.title(text((d.id==0?"新建":"编辑")+(d.task?(TaskStore.MANUAL_SOURCE.equals(d.source)?category(d):"")+"待办":"笔记"),21,true));if(d.id==0)VoiceActivity.button(this,header,d.task?"TASK":"NOTES");page.addView(header,M,dp(50));
+        TextView heading=text("",21,true);header.title(heading);page.addView(header,M,dp(50));
         LinearLayout card=box(false);soft(card,22);card.setPadding(dp(18),dp(12),dp(18),dp(8));
-        var lp=new LinearLayout.LayoutParams(M,0,1);lp.setMargins(0,dp(16),0,dp(20));page.addView(card,lp);
-        TextView source=text(d.source.isEmpty()?"仅存本机":d.source,12,false);source.setGravity(Gravity.END);source.setTextColor(MUTED);card.addView(source,M,W);
+        var lp=new LinearLayout.LayoutParams(M,0,1);lp.setMargins(0,dp(16),0,dp(d.task?16:20));page.addView(card,lp);
+        String storage = !d.task && CloudSync.notesEnabled(this) ? "同步至云端" : "保存在本机";
+        TextView source=text(d.source.isEmpty()?storage:d.source,12,false);source.setGravity(Gravity.END);source.setTextColor(MUTED);
         TextView pick=action("",()->{});GradientDrawable bg=new GradientDrawable();bg.setColor(0xffe1e9d1);bg.setCornerRadius(dp(12));pick.setBackground(bg);
-        Runnable update=()->pick.setText(getString(R.string.note_category_label,category(d)));
+        Runnable update=()->{
+            String category=category(d);
+            pick.setText(getString(R.string.note_category_label,category));
+            String kind=d.task?(TaskStore.MANUAL_SOURCE.equals(d.source)?category:"")+"待办":"笔记";
+            String label=(d.id==0?"新建":"编辑")+kind;
+            if(!label.contentEquals(heading.getText()))heading.setText(label);
+        };
         update.run();
-        EditText title=field("标题（选填）",d.title,21,true,s->{d.title=s;d.dirty=true;update.run();});
-        title.setTypeface(Typeface.DEFAULT_BOLD);card.addView(title,M,dp(54));line(card);
-        EditText body=field("记下想保存的内容…",d.body,16,false,s->{d.body=s;d.dirty=true;update.run();});
+        if(d.task){
+            LinearLayout meta=box(true);
+            meta.addView(pick);
+            source.setSingleLine(true);
+            source.setEllipsize(TextUtils.TruncateAt.END);
+            source.setPadding(dp(10),0,0,0);
+            grow(meta,source);
+            card.addView(meta,M,W);
+        }else card.addView(source,M,W);
+        if(!d.task){
+            EditText title=field("标题（选填）",d.title,21,true,s->{d.title=s;d.dirty=true;update.run();});
+            title.setTypeface(Typeface.DEFAULT_BOLD);card.addView(title,M,dp(54));line(card);
+        }
+        EditText body=field(d.task?"要做什么？":"记下想保存的内容…",d.body,d.task?18:16,false,s->{d.body=s;d.dirty=true;update.run();});
         body.setGravity(Gravity.TOP|Gravity.START);body.setLineSpacing(dp(4),1);body.setVerticalScrollBarEnabled(true);
         card.addView(body,new LinearLayout.LayoutParams(M,0,1));
         View photos=d.photos.strip(this,(d.task?"t":"n")+d.id,()->d.dirty=true);
         card.addView(photos,M,W);
         // Keep the text field usable with the keyboard open on compact screens.
         card.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->photos.setVisibility(b-t<dp(285)?View.GONE:View.VISIBLE));
-        line(card);
         LinearLayout foot=box(true);
-        if(d.task){
-            TextView time=action("",()->{});
-            Runnable show=()->time.setText(d.due==null?"设置提醒":date(d.due,"M月d日 HH:mm"));show.run();
-            time.setOnClickListener(v->{
-                ZonedDateTime now=ZonedDateTime.now();
-                ZonedDateTime initial=d.due==null||d.due<System.currentTimeMillis()?now.plusHours(1):Instant.ofEpochMilli(d.due).atZone(now.getZone());
-                new DeadlinePickerDialog(this,initial,now.toLocalDate()).show(t->{d.due=t;d.dirty=true;show.run();});
-            });
-            foot.addView(time);foot.addView(action("清除",()->{d.due=null;d.dirty=true;show.run();}));
-        }else if(d.source.isEmpty()){
+        if(!d.task&&d.source.isEmpty()){
             TextView pin=action(d.pinned?"取消置顶":"置顶",()->{});
             pin.setOnClickListener(v->{d.pinned=!d.pinned;d.dirty=true;pin.setText(d.pinned?"取消置顶":"置顶");});foot.addView(pin);
         }
         grow(foot,new View(this));
         if(!d.task&&d.id!=0)foot.addView(action("复制正文",()->copy(new Note(0,d.title,d.body,category(d),false,0))));
-        foot.addView(pick);
+        if(!d.task)foot.addView(pick);
         pick.setOnClickListener(v->{
             LinearLayout choices=box(false);choices.setPadding(dp(5),dp(5),dp(5),dp(5));
             GradientDrawable surface=new GradientDrawable();surface.setColor(0xfff8faf7);surface.setCornerRadius(dp(18));
@@ -285,36 +368,57 @@ public final class NotesActivity extends Activity {
                 else option.setTextColor(INK);
                 choices.addView(option,M,dp(45));
             }
+            if(d.task){
+                menu.showAsDropDown(pick,0,dp(4));
+                return;
+            }
             int[] pos=new int[2];pick.getLocationInWindow(pos);
             int height=Math.min(dp(10+45*choicesList.length),Math.max(dp(90),pos[1]-dp(40)));
             ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.addView(choices);menu.setContentView(scroll);menu.setHeight(height);
             menu.showAtLocation(pick,Gravity.TOP|Gravity.START,pick.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL ? getWindow().getDecorView().getWidth()-pos[0]-dp(128) : pos[0]+pick.getWidth()-dp(128),Math.max(dp(8),pos[1]-height-dp(6)));
         });
-        card.addView(foot,M,dp(56));
+        if(!d.task){line(card);card.addView(foot,M,dp(56));}
         TextView save=action("完成",()->{
             if(!d.photos.ready(this))return;
-            if(d.body.isBlank()&&d.title.isBlank()&&d.photos.empty()){body.setError("请输入内容或添加图片");return;}
+            if(d.body.isBlank()&&(d.task||d.title.isBlank())&&d.photos.empty()){body.setError("请输入内容或添加图片");return;}
             // Keep each SQLite row readable in a CursorWindow, including the original task on edits.
-            if(d.body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>800000||d.title.length()>512){
-                Toast.makeText(this,"标题或正文过长，请缩短标题或分段保存。原文未截断。",Toast.LENGTH_LONG).show();return;
+            if(d.body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>800000||(!d.task&&d.title.length()>512)){
+                Toast.makeText(this,d.task?"内容过长，请分段保存":"标题或正文过长，请缩短标题或分段保存。原文未截断。",Toast.LENGTH_LONG).show();return;
             }
-            String name=d.title.isBlank()?(d.body.isBlank()?(d.task?"图片待办":"图片笔记"):new ImportText(d.body,null).title()):d.title.strip();
             if(d.task){
                 if(d.due!=null&&d.due<=System.currentTimeMillis()&&d.id==0){Toast.makeText(this,"请选择未来的提醒时间或清除时间",Toast.LENGTH_SHORT).show();return;}
                 boolean work=category(d).equals("工作");
-                try{d.id=TaskStore.get(this).importTask(d.id,d.source,name,d.body,d.due,work?TaskCategory.WORK:TaskCategory.DAILY);}
+                // Changing only time, category or photos must preserve legacy text verbatim.
+                boolean unchanged=d.body.equals(d.initialText);
+                String savedBody=unchanged?d.originalBody:d.body;
+                String name=unchanged&&!d.title.isBlank()?d.title:TaskText.title(savedBody);
+                if(name.equals("查看链接")&&d.sharedSubject!=null&&!d.sharedSubject.isBlank())
+                    name=new ImportText(savedBody,d.sharedSubject).title();
+                try{d.id=TaskStore.get(this).importTask(d.id,d.source,name,savedBody,d.due,work?TaskCategory.WORK:TaskCategory.DAILY);}
                 catch(RuntimeException error){Toast.makeText(this,"待办未保存，请检查记录或存储空间",Toast.LENGTH_LONG).show();return;}
                 if(!d.photos.save(this,"t"+d.id))return;
+                if(d.due!=null)Reminders.warnIfUnavailable(this,Reminders.CHANNEL);
                 Reminders.scheduleNext(this);TaskStore.signalChange(this);route(work?"WORK":"DAILY");
             }else{
+                String name=d.title.isBlank()?(d.body.isBlank()?"图片笔记":new ImportText(d.body,null).title()):d.title.strip();
                 try{d.id=store.save(new Note(d.id,name,d.body,category(d),d.pinned,0));}
                 catch(RuntimeException error){Toast.makeText(this,"笔记未保存，请稍后重试",Toast.LENGTH_LONG).show();return;}
                 if(!d.photos.save(this,"n"+d.id))return;
+                CloudSync.schedule(this);
                 d.photos.close(this);
                 getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(page.getWindowToken(),0);state.draft=null;state.filter="全部";state.query="";list();
             }
         });button(save,true);
-        var sp=new LinearLayout.LayoutParams(dp(132),dp(48));sp.gravity=Gravity.CENTER_HORIZONTAL;page.addView(save,sp);
+        if(d.task){
+            var reminderLayout=new LinearLayout.LayoutParams(M,W);
+            reminderLayout.bottomMargin=dp(12);
+            page.addView(reminderTimeRow(d),reminderLayout);
+        }
+        voiceInput.addActions(page,d.id==0?(d.task?"TASK":"NOTES"):null,save,0,0,draft->{
+            if(state.draft!=d)return;
+            applyVoice(d,draft);
+            editor();
+        });
     }
     void manage(){
         LinearLayout l=box(false);l.setPadding(dp(20),0,dp(20),dp(10));
@@ -355,7 +459,7 @@ public final class NotesActivity extends Activity {
     }
     boolean checkClip;
     final BroadcastReceiver alarms=new BroadcastReceiver(){public void onReceive(Context c,Intent i){Timers.alert(NotesActivity.this);}};
-    protected void onPause(){unregisterReceiver(alarms);super.onPause();}
+    protected void onPause(){voiceInput.cancel();unregisterReceiver(alarms);super.onPause();}
     protected void onResume(){super.onResume();registerReceiver(alarms,new IntentFilter(TaskStore.CHANGED),RECEIVER_NOT_EXPORTED);Timers.alert(this);checkClip=true;readClip();}
     public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)readClip();}
     void readClip(){
@@ -366,14 +470,6 @@ public final class NotesActivity extends Activity {
         super.onActivityResult(request,result,data);
         if(request==Photos.PICK||request==Photos.CAMERA){
             if(state.draft!=null){state.draft.dirty=true;state.draft.photos.result(this,request,result,data);}
-            return;
-        }
-        if(request==VoiceActivity.INPUT){
-            Draft d=state.draft;
-            if(result==RESULT_OK&&data!=null&&d!=null){
-                applyVoice(d,VoiceActivity.read(data));
-                if(d.task||granted)editor();
-            }
             return;
         }
         if(request==710&&result==RESULT_OK){setResult(result,data);finish();}
@@ -387,7 +483,9 @@ public final class NotesActivity extends Activity {
         head.addView(action("隐私",()->lock.settings(this::enter)));page.addView(head,M,dp(50));
         EditText search=field("搜索笔记",state.query,15,true,s->{state.query=s;rows();});ThemeUi.field(search);gap(page,search,12);
         categoryBar();
-        ScrollView sc=new ScrollView(this);sc.setClipToPadding(false);items=box(false);items.setPadding(0,dp(6),0,dp(20));sc.addView(items);grow(page,sc);reloadNotes();
+        ScrollView sc=new ScrollView(this);sc.setClipToPadding(false);
+        sc.setOnScrollChangeListener((view, x, y, oldX, oldY) -> closeNoteSwipe());
+        items=box(false);items.setPadding(0,dp(6),0,dp(20));sc.addView(items);grow(page,sc);reloadNotes();
     }
     private void categoryBar() {
         LinearLayout bar = box(true);
@@ -459,6 +557,7 @@ public final class NotesActivity extends Activity {
     }
     void rows(){
         if(items==null)return;
+        openNoteCard = null;
         items.removeAllViews();String group="";
         String query=state.query.strip().toLowerCase(Locale.ROOT);
         for(Note n:loadedNotes){
@@ -466,7 +565,7 @@ public final class NotesActivity extends Activity {
             if(!(n.title()+"\n"+n.body()).toLowerCase(Locale.ROOT).contains(query))continue;
             String section=n.pinned()?"置顶":"最近编辑";
             if(!group.equals(section)){group=section;gap(items,text(section,14,true),12);}
-            LinearLayout card=box(true);soft(card,18);card.setPadding(dp(14),dp(6),dp(14),dp(12));
+            LinearLayout card=box(true);card.setBackground(SoftSurface.raisedFace());card.setPadding(dp(14),dp(6),dp(14),dp(12));
             LinearLayout left=box(false),right=box(false);grow(card,left);card.addView(right);
             card.setGravity(Gravity.BOTTOM);right.setMinimumWidth(dp(76));
             TextView name=text(n.title()+PhotoStore.badge(this,"n"+n.id()),16,true),desc=text(n.body().replace('\n',' '),14,false);
@@ -475,26 +574,70 @@ public final class NotesActivity extends Activity {
             TextView copy=action("⧉",()->copy(n));copy.setTextSize(22);copy.setContentDescription("复制正文");soft(copy,12);
             var cp=new LinearLayout.LayoutParams(dp(44),dp(40));cp.gravity=Gravity.END;right.addView(copy,cp);
             TextView date=text("  "+date(n.created(),"M月d日"),12,false);date.setSingleLine();date.setMinWidth(dp(76));date.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);date.setTextColor(MUTED);right.addView(date,M,dp(21));
-            card.setOnClickListener(v->{Draft d=new Draft();d.id=n.id();d.title=n.title();d.body=n.body();d.category=n.category();d.pinned=n.pinned();state.draft=d;editor();});
-            card.setOnLongClickListener(v->{options(n);return true;});
-            card.setOnTouchListener(new View.OnTouchListener(){
-                float x;
-                public boolean onTouch(View v,MotionEvent e){
-                    if(e.getAction()==0)x=e.getX();
-                    if(e.getAction()==1&&x-e.getX()>dp(50)){v.cancelLongPress();v.setPressed(false);return v.performLongClick();}
-                    return false;
+            SwipeCardLayout swipe = new SwipeCardLayout(this);
+            swipe.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View view, android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(18));
                 }
             });
-            gap(items,card,12);
+            swipe.setClipToOutline(true);
+            swipe.setSwipeContent(card, () -> {
+                if (openNoteCard != swipe) closeNoteSwipe();
+                openNoteCard = swipe;
+            });
+            swipe.addSwipeAction(n.pinned() ? "取消置顶" : "置顶", () -> togglePin(n),
+                    SwipeCardLayout.ACTION_BLUE, true);
+            swipe.addSwipeAction("移动", () -> moveNote(n), SwipeCardLayout.ACTION_AMBER, true);
+            swipe.addSwipeAction("删除", () -> confirmDelete(n), SwipeCardLayout.ACTION_RED, true);
+            card.setOnClickListener(v -> {
+                if (swipe.closeSwipe()) return;
+                closeNoteSwipe();
+                Draft draft = new Draft();
+                draft.id = n.id();
+                draft.title = n.title();
+                draft.body = n.body();
+                draft.category = n.category();
+                draft.pinned = n.pinned();
+                state.draft = draft;
+                editor();
+            });
+            card.setOnLongClickListener(v -> {
+                swipe.showSwipeActions();
+                return true;
+            });
+            FrameLayout surface = new FrameLayout(this);
+            soft(surface, 18);
+            surface.addView(swipe, new FrameLayout.LayoutParams(M, W));
+            gap(items, surface, 12);
         }
         if(items.getChildCount()==0)gap(items,text(state.query.isBlank()?"暂无笔记":"没有找到匹配的笔记",16,false),32);
     }
-    void options(Note n){
-        modal=new Builder(this).setItems(new String[]{n.pinned()?"取消置顶":"置顶","移动","删除"},(d,i)->{
-            if(i==0){saveNote(new Note(n.id(),n.title(),n.body(),n.category(),!n.pinned(),n.created()));reloadNotes();}
-            String[] CATS=store.categories().keySet().toArray(new String[0]);
-            if(i==1)modal=new Builder(this).setTitle("移动至").setItems(CATS,(x,j)->{saveNote(new Note(n.id(),n.title(),n.body(),CATS[j],n.pinned(),n.created()));reloadNotes();}).show();
-            if(i==2)modal=new Builder(this).setTitle("删除这条笔记？").setNegativeButton("取消",null).setPositiveButton("删除",(x,j)->{store.delete(n.id());PhotoStore.clear(this,"n"+n.id());reloadNotes();}).show();
+    private void closeNoteSwipe() {
+        if (openNoteCard != null) {
+            openNoteCard.closeSwipe();
+            openNoteCard = null;
+        }
+    }
+
+    private void togglePin(Note note) {
+        if (saveNote(new Note(note.id(), note.title(), note.body(), note.category(),
+                !note.pinned(), note.created()))) reloadNotes();
+    }
+
+    private void moveNote(Note note) {
+        String[] names = store.categories().keySet().toArray(new String[0]);
+        modal = new Builder(this).setTitle("移动至").setItems(names, (dialog, position) -> {
+            if (saveNote(new Note(note.id(), note.title(), note.body(), names[position],
+                    note.pinned(), note.created()))) reloadNotes();
         }).show();
+    }
+
+    private void confirmDelete(Note note) {
+        modal = new Builder(this).setTitle("删除这条笔记？").setNegativeButton("取消", null)
+                .setPositiveButton("删除", (dialog, button) -> {
+                    store.delete(note.id());
+                    PhotoStore.clear(this, "n" + note.id());
+                    reloadNotes();
+                }).show();
     }
 }

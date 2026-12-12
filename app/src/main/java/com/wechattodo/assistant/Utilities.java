@@ -22,6 +22,7 @@ final class Utilities {
     static List<Item> list(Context c,boolean repeat){
         List<Item> result=new ArrayList<>();
         for(var e:prefs(c).getAll().entrySet()){
+            if(e.getKey().startsWith("pending:"))continue;
             if(!e.getKey().startsWith(repeat?"r":"p"))continue;
             try{
                 result.add(decode(e.getKey(), (String)e.getValue()));
@@ -46,15 +47,15 @@ final class Utilities {
     }
     static synchronized boolean advanceIfCurrent(Context c, Item old, Item next) {
         if (!current(c, old)) return false;
-        put(c, next);
+        prefs(c).edit().putString(next.id,encode(next)).putLong("pending:"+next.id,old.at).apply();
         return true;
     }
     static synchronized void put(Context c,Item i){
-        prefs(c).edit().putString(i.id,encode(i)).apply();
+        prefs(c).edit().putString(i.id,encode(i)).remove("pending:"+i.id).apply();
         if(i.repeat()&&!i.enabled)c.getSystemService(NotificationManager.class).cancel(i.id,0);
     }
     static synchronized void remove(Context c,Item i){
-        prefs(c).edit().remove(i.id).apply();
+        prefs(c).edit().remove(i.id).remove("pending:"+i.id).apply();
         PhotoStore.clear(c,"r"+i.id);
         c.getSystemService(NotificationManager.class).cancel(i.id,0);
     }
@@ -63,7 +64,7 @@ final class Utilities {
     }
     static void notifyDue(Context c,Item i){
         Intent open=MainActivity.reminderIntent(c);
-        Notification n=new Notification.Builder(c,Reminders.REPEAT).setSmallIcon(R.drawable.ic_reminder)
+        Notification n=new Notification.Builder(c,Reminders.CHANNEL).setSmallIcon(R.drawable.ic_reminder)
             .setContentTitle(i.title).setContentText("固定提醒 · "+i.detail)
             .setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(PendingIntent.getActivity(c,431,open,PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true).build();

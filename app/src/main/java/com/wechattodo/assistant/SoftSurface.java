@@ -2,11 +2,19 @@ package com.wechattodo.assistant;
 
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 
 // Stretch only the straight edges of a shared shadow. The opaque face is drawn separately.
 final class SoftSurface extends Drawable {
     static final int BG=0xffedf0ed, INK=0xff4a4d50;
+    private static final int FACE_LIGHT = 0xfff4f7f3, FACE_DARK = 0xffe8ece9;
+
+    static GradientDrawable raisedFace() {
+        return new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{FACE_LIGHT, FACE_DARK});
+    }
+
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF box=new RectF();
     private final float scale, radius;
@@ -46,7 +54,7 @@ final class SoftSurface extends Drawable {
             return;
         }
         surface=new LinearGradient(b.left,b.top,b.right,b.bottom,
-                inset?0xffc4cec6:0xfff4f7f3,inset?0xffffffff:0xffe8ece9,Shader.TileMode.CLAMP);
+                inset?0xffc4cec6:FACE_LIGHT,inset?0xffffffff:FACE_DARK,Shader.TileMode.CLAMP);
     }
     @Override public void draw(Canvas canvas) {
         if(!inset) drawShadow(canvas);

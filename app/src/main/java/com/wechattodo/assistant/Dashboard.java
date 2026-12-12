@@ -15,13 +15,14 @@ import java.util.function.Consumer;
 final class Dashboard {
     private static final int INK=SoftSurface.INK, MUTED=ThemeUi.MUTED_TEXT, RED=ThemeUi.RED;
     private final Activity a;
-    private final ZoneId zone=ZoneId.systemDefault();
-    private final LocalDate today=LocalDate.now(zone);
+    private final ZoneId zone;
+    private final LocalDate today;
     Runnable warningAction;
     private final Runnable refresh;
     private final Consumer<LocalDate> calendar;
     private final Runnable overdue;
-    Dashboard(Activity a,Runnable refresh,Consumer<LocalDate> calendar,Runnable overdue) {
+    Dashboard(Activity a,ZonedDateTime renderedAt,Runnable refresh,Consumer<LocalDate> calendar,Runnable overdue) {
+        zone=renderedAt.getZone(); today=renderedAt.toLocalDate();
         this.a=a; this.refresh=refresh; this.calendar=calendar; this.overdue=overdue;
     }
     private int dp(int n){return Math.round(n*a.getResources().getDisplayMetrics().density);}

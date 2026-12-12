@@ -9,7 +9,6 @@ import java.util.*;
 import org.json.*;
 
 final class Timers {
-    static final String CHANNEL="timer_end";
     static final String ACTION="com.wechattodo.assistant.TIMER";
     record Timer(String id,String name,long total,long wall,long elapsed,int boot,boolean fixed,long paused,boolean ringing){
         long left(Context c){
@@ -27,12 +26,20 @@ final class Timers {
     static List<Timer> list(Context c){
         List<Timer> out=new ArrayList<>();
         for(var e:db(c).getAll().entrySet())try{
-            JSONArray a=new JSONArray((String)e.getValue());
-            out.add(new Timer(e.getKey(),a.getString(0),a.getLong(1),a.getLong(2),a.getLong(3),a.getInt(4),a.getBoolean(5),a.getLong(6),a.getBoolean(7)));
+            out.add(decode(e.getKey(),(String)e.getValue()));
         }catch(JSONException ignored){}
         out.sort(Comparator.comparingLong(t->t.paused>0?Long.MAX_VALUE:t.wall));return out;
     }
-    static Timer get(Context c,String id){for(Timer t:list(c))if(t.id.equals(id))return t;return null;}
+    private static Timer decode(String id,String raw) throws JSONException {
+        JSONArray a=new JSONArray(raw);
+        return new Timer(id,a.getString(0),a.getLong(1),a.getLong(2),a.getLong(3),
+                a.getInt(4),a.getBoolean(5),a.getLong(6),a.getBoolean(7));
+    }
+    static Timer get(Context c,String id){
+        String raw=db(c).getString(id,null);
+        if(raw==null)return null;
+        try{return decode(id,raw);}catch(JSONException invalid){return null;}
+    }
     static void remember(Context c,Timer t){
         SharedPreferences p=c.getSharedPreferences("recentTimers",0);
         String s=new JSONArray().put(t.name).put(t.total).toString();
@@ -40,7 +47,7 @@ final class Timers {
         for(int i=0;i<3;i++){String v=p.getString(""+i,null);if(v!=null&&!values.contains(v))values.add(v);}
         var edit=p.edit();for(int i=0;i<Math.min(3,values.size());i++)edit.putString(""+i,values.get(i));edit.apply();
     }
-    static void put(Context c,Timer t){
+    static synchronized void put(Context c,Timer t){
         db(c).edit().putString(t.id,new JSONArray().put(t.name).put(t.total).put(t.wall).put(t.elapsed).put(t.boot).put(t.fixed).put(t.paused).put(t.ringing).toString()).apply();
     }
     static PendingIntent action(Context c,String id,String op){
@@ -52,7 +59,8 @@ final class Timers {
             .putExtra("mode","timer").putExtra("id",id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return PendingIntent.getActivity(c,0,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
     }
-    static void schedule(Context c,Timer t){
+    static synchronized void schedule(Context c,Timer t){
+        if(!t.equals(get(c,t.id)))return;
         AlarmManager a=c.getSystemService(AlarmManager.class);PendingIntent p=action(c,t.id,"fire");
         if(t.paused>0||t.ringing){a.cancel(p);return;}
         if (t.left(c) == 0) {
@@ -61,10 +69,13 @@ final class Timers {
         }
         long at=System.currentTimeMillis()+t.left(c);
         if(!t.fixed&&Math.abs(at-t.wall)>1500)put(c,start(c,t.id,t.name,t.total,t.left(c),false));
-        if(a.canScheduleExactAlarms())try{a.setAlarmClock(new AlarmManager.AlarmClockInfo(at,open(c,t.id)),p);return;}catch(SecurityException ignored){}
-        a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,p);
+        if(a.canScheduleExactAlarms())try{a.setAlarmClock(new AlarmManager.AlarmClockInfo(at,open(c,t.id)),p);return;}catch(SecurityException | IllegalStateException ignored){}
+        try { a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,p); }
+        catch (IllegalStateException | SecurityException ex) {
+            // Retry when timers are reconciled.
+        }
     }
-    static void finish(Context c,String id,boolean again){
+    static synchronized void finish(Context c,String id,boolean again){
         Timer t=get(c,id);if(t==null)return;
         c.getSystemService(AlarmManager.class).cancel(action(c,id,"fire"));
         c.getSystemService(NotificationManager.class).cancel(id,1);
@@ -83,16 +94,18 @@ final class Timers {
             }
         }
         Map<String,AlertDialog> shown=dialogs.computeIfAbsent(a,k->new HashMap<>());
+        boolean enabled = Reminders.canNotify(a);
         for(String id:new ArrayList<>(shown.keySet())){
-            Timer t=get(a,id);if(t==null||!t.ringing())shown.get(id).dismiss();
+            Timer t=get(a,id);if(!enabled||t==null||!t.ringing())shown.get(id).dismiss();
         }
+        if (!enabled) return;
         for(Timer t:list(a))if(t.ringing&&!shown.containsKey(t.id)){
             AlertDialog d=new ThemeUi.Builder(a).setTitle(t.name+"时间到").setMessage("倒计时已结束").setCancelable(false)
                 .setNegativeButton("再来一次",(x,i)->finish(a,t.id,true)).setPositiveButton("停止",(x,i)->finish(a,t.id,false)).show();
             shown.put(t.id,d);d.setOnDismissListener(x->shown.remove(t.id));
         }
     }
-    static void receive(Context c,Intent i){
+    static synchronized void receive(Context c,Intent i){
         var path=i.getData().getPathSegments();Timer t=get(c,path.get(0));if(t==null)return;
         String op=path.get(1);
         if(!op.equals("fire")){if(t.ringing)finish(c,t.id,op.equals("again"));return;}
@@ -110,16 +123,17 @@ final class Timers {
     }
 
     // Persist first so a late broadcast is harmless.
-    private static void expire(Context c, Timer t, boolean notify) {
+    private static synchronized void expire(Context c, Timer t, boolean notify) {
+        if(!t.equals(get(c,t.id)))return;
         put(c,new Timer(t.id,t.name,t.total,t.wall,t.elapsed,t.boot,t.fixed,0,true));
         TaskStore.signalChange(c);
         if (!notify) return;
-        Notification n=new Notification.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_reminder)
+        Notification n=new Notification.Builder(c,Reminders.CHANNEL).setSmallIcon(R.drawable.ic_reminder)
           .setContentTitle(t.name+"时间到").setContentText("倒计时已结束").setContentIntent(open(c,t.id))
           .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PRIVATE)
           .setDeleteIntent(action(c,t.id,"stop")).addAction(new Notification.Action.Builder(null,"再来一次",action(c,t.id,"again")).build())
           .addAction(new Notification.Action.Builder(null,"停止",action(c,t.id,"stop")).build()).build();
         n.flags|=Notification.FLAG_INSISTENT;
-        Reminders.post(c,"倒计时",t.wall,CHANNEL,()->c.getSystemService(NotificationManager.class).notify(t.id,1,n));
+        Reminders.post(c,Reminders.CHANNEL,()->c.getSystemService(NotificationManager.class).notify(t.id,1,n));
     }
 }

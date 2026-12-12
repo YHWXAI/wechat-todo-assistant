@@ -14,8 +14,15 @@ import static com.wechattodo.assistant.BottomNavigation.Tab;
 import static com.wechattodo.assistant.ThemeUi.*;
 
 public final class PlanActivity extends Activity {
-    static void open(Activity a,String mode,String id){
-        a.startActivityForResult(new Intent(a,PlanActivity.class).putExtra("mode",mode).putExtra("id",id),710);
+    private final VoiceInput voiceInput=new VoiceInput(this);
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);
+        voiceInput.permission(code,results);
+    }
+
+    static void open(Activity activity,String mode,String id){
+        activity.startActivityForResult(new Intent(activity,PlanActivity.class)
+                .putExtra("mode",mode).putExtra("id",id),710);
     }
     static final class State {
         String mode,id,name="";
@@ -32,7 +39,7 @@ public final class PlanActivity extends Activity {
     final Handler handler=new Handler(Looper.getMainLooper());
     final List<Runnable> ticks=new ArrayList<>();
 
-    boolean active;
+    boolean active, runningTimer;
     final BroadcastReceiver changed=new BroadcastReceiver(){public void onReceive(Context c,Intent i){
         if(s.mode.equals("timer"))render();else checkAlerts();
     }};
@@ -71,8 +78,8 @@ public final class PlanActivity extends Activity {
         s=new State();
     }
     void load(Intent i){resetState();s.mode=i.getStringExtra("mode");s.id=i.getStringExtra("id");
-        if(i.hasExtra("speech"))applyVoice(VoiceActivity.read(i));
     }
+    private void fillVoice(VoiceDraft draft){capture();applyVoice(draft);render();}
     private void applyVoice(VoiceDraft d){
         if(!d.title.isBlank())s.name=d.title;
         if(s.mode.equals("repeat")){
@@ -92,12 +99,13 @@ public final class PlanActivity extends Activity {
         if(request==Photos.PICK||request==Photos.CAMERA){s.photos.result(this,request,result,data);return;}
         if(result!=RESULT_OK||data==null)return;
         if(request==710){setResult(result,data);finish();return;}
-        if(request==VoiceActivity.INPUT){capture();applyVoice(VoiceActivity.read(data));render();}
+
     }
     public Object onRetainNonConfigurationInstance(){capture();return s;}
     protected void onNewIntent(Intent i){super.onNewIntent(i);load(i);render();}
     protected void onCreate(Bundle b){
-        super.onCreate(b);s=(State)getLastNonConfigurationInstance();if(s==null)load(getIntent());
+        super.onCreate(b);s=(State)getLastNonConfigurationInstance();
+        if(s==null)load(getIntent());
         Reminders.channels(this);
         root=box(false);root.setBackgroundColor(SoftSurface.BG);
         getWindow().setDecorFitsSystemWindows(false);
@@ -115,20 +123,33 @@ public final class PlanActivity extends Activity {
     }
     protected void onStart(){super.onStart();active=true;registerReceiver(changed,new IntentFilter(TaskStore.CHANGED),RECEIVER_NOT_EXPORTED);
         if(s.mode.equals("timer"))render();else{checkAlerts();tick();}}
+    @Override protected void onPause(){voiceInput.cancel();super.onPause();}
     protected void onStop(){active=false;handler.removeCallbacksAndMessages(null);unregisterReceiver(changed);super.onStop();}
     void tick(){
         handler.removeCallbacksAndMessages(null);if(!active||ticks.isEmpty())return;
         for(Runnable r:ticks)r.run();
-        handler.postDelayed(this::tick,1000);
+        if(runningTimer) {
+            handler.postDelayed(this::tick,1000);
+        } else if ("newTimer".equals(s.mode) && s.target==0) {
+            // The preview shows minutes. Refresh when the displayed end minute changes.
+            long end=System.currentTimeMillis()+s.seconds*1000L;
+            handler.postDelayed(this::tick,60_000-Math.floorMod(end,60_000L));
+        }
     }
     void capture(){if(name!=null)s.name=name.getText().toString();}
+
     void render(){
-        name=null;ticks.clear();root.removeAllViews();
+        var timers = "timer".equals(s.mode) ? Timers.list(this) : List.<Timers.Timer>of();
+        if ("timer".equals(s.mode) && timers.isEmpty()) {
+            resetState();
+            s.mode = "newTimer";
+        }
+        name=null;runningTimer=false;ticks.clear();root.removeAllViews();
         boolean repeat=s.mode.equals("repeat"),edit=repeat||s.mode.equals("newTimer");
         PageHeader head=new PageHeader(this);head.setPadding(dp(20),dp(10),dp(20),dp(6));
         if(edit||s.id!=null)ThemeUi.addBack(head,"返回",this::back);
         TextView title=text(repeat?(s.id==null?"新建固定提醒":"编辑固定提醒"):"倒计时",23,true);
-        if(!repeat)PageHeader.icon(title,R.drawable.nav_timer);head.title(title);if(edit&&s.id==null)VoiceActivity.button(this,head,repeat?"REPEAT":"TIMER");root.addView(head,-1,-2);
+        if(!repeat)PageHeader.icon(title,R.drawable.nav_timer);head.title(title);root.addView(head,-1,-2);
         ScrollView scroll=new ScrollView(this);scroll.setClipToPadding(false);
         // Keep scrolling fields inside the viewport when the keyboard lifts the footer.
         scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->
@@ -136,8 +157,9 @@ public final class PlanActivity extends Activity {
         page=box(false);page.setPadding(dp(20),dp(8),dp(20),dp(24));scroll.addView(page);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         nav.select(repeat?Tab.REPEAT:Tab.TIMER);nav.enabled(!edit);
-        if(repeat)repeatForm();else if(edit)timerForm();else timerList();
-        if(nav.getParent()==null)root.addView(nav,-1,nav.heightWithInset(0));tick();checkAlerts();
+        if(repeat)repeatForm();else if(edit)timerForm();else timerList(timers);
+        root.addView(nav,-1,nav.heightWithInset(0));
+        tick();checkAlerts();
     }
     @Override protected void onDestroy(){
         if(isChangingConfigurations())s.photos.detach();else s.photos.close(this);
@@ -205,9 +227,11 @@ public final class PlanActivity extends Activity {
             String id=old==null?"r"+UUID.randomUUID():old.id();
             if(!s.photos.ready(this)||!s.photos.save(this,"r"+id))return;
             Utilities.put(this,new Utilities.Item(id,s.name.strip(),LocalTime.of(s.h,s.m).toString(),
-                s.kind==1?s.mask:127,enabled,enabled?at:0,rule().encode()));saved();
+                s.kind==1?s.mask:127,enabled,enabled?at:0,rule().encode()));
+            if(enabled)Reminders.warnIfUnavailable(this,Reminders.CHANNEL);
+            saved();
         });
-        var lp=new LinearLayout.LayoutParams(dp(132),dp(48));lp.gravity=Gravity.CENTER_HORIZONTAL;lp.bottomMargin=dp(10);root.addView(done,lp);
+        voiceInput.addActions(root,s.id==null?"REPEAT":null,done,20,10,this::fillVoice);
     }
     void saved(){Reminders.scheduleNext(this);TaskStore.signalChange(this);route("REPEAT");}
     void selected(TextView t){
@@ -275,7 +299,7 @@ public final class PlanActivity extends Activity {
             int i=j;String label="天时分秒".substring(i,i+1);
             LinearLayout col=box(false);add(col,center(label,14,false),0);
             NumberPicker w=wheel(limits[i],(int)(s.seconds/scales[i]%(limits[i]+1)),label,v->{
-                long previous=s.seconds/scales[i]%(limits[i]+1);s.seconds+=(v-previous)*scales[i];s.target=0;update.run();
+                long previous=s.seconds/scales[i]%(limits[i]+1);s.seconds+=(v-previous)*scales[i];s.target=0;update.run();tick();
             });
             col.addView(w,-1,dp(144));flex(wheels,col);
         }
@@ -288,13 +312,15 @@ public final class PlanActivity extends Activity {
             b.setOnClickListener(v->{capture();s.target=0;s.seconds=m*60L;render();});if(m!=1)quick.addView(new Space(this),dp(8),1);flex(quick,b);
         }
         update.run();
-        add(page,button("开始计时",true,()->{
+        TextView start=button("开始计时",true,()->{
             root.clearFocus();capture();long left=s.target>0?s.target-System.currentTimeMillis():s.seconds*1000;
             if(left<=0){toast("请选择未来的结束时间或输入计时时长");return;}
             Timers.Timer t=Timers.start(this,UUID.randomUUID().toString(),s.name.isBlank()?"倒计时":s.name.strip(),left,left,s.target>0);
             if(!s.photos.ready(this)||!s.photos.save(this,"c"+t.id()))return;
+            Reminders.warnIfUnavailable(this,Reminders.CHANNEL);
             Timers.put(this,t);Timers.remember(this,t);Timers.schedule(this,t);timers(t.id());
-        }),24);
+        });
+        voiceInput.addActions(root,"TIMER",start,20,10,this::fillVoice);
         SharedPreferences recent=getSharedPreferences("recentTimers",0);LinearLayout entries=null;
         for(int i=0;i<3;i++)try{
             String raw=recent.getString(""+i,null);if(raw==null)continue;
@@ -315,9 +341,8 @@ public final class PlanActivity extends Activity {
         }
         Timers.Timer n=t.pause(this);Timers.put(this,n);Timers.schedule(this,n);render();
     }
-    void timerList(){
-        var list=Timers.list(this);
-        if(list.isEmpty()){resetState();s.mode="newTimer";render();return;}
+    void timerList(List<Timers.Timer> list){
+        runningTimer=list.stream().anyMatch(t->!t.ringing() && t.paused()==0);
         // Only re-read persistent state when a visible timer reaches zero.
         ticks.add(() -> {
             for (Timers.Timer timer : list) {

@@ -34,7 +34,10 @@ final class PhotoStore {
     }
     static void discard(Context c,String id){
         File folder=dir(c);
-        io.execute(()->{new File(folder,id).delete();new File(folder,id+".small").delete();});
+        io.execute(()->{
+            for (String owner : index(c).getAll().keySet()) if (ids(c, owner).contains(id)) return;
+            new File(folder,id).delete();new File(folder,id+".small").delete();
+        });
     }
     private static NoteCipher key(){
         if(cipher==null)cipher=NoteCipher.open("hedgehog.photos.v1",true);
@@ -44,6 +47,31 @@ final class PhotoStore {
         String name=id+(small?".small":"");
         byte[] bytes=key().decrypt(0,name,Files.readAllBytes(new File(dir(c),name).toPath()));
         return BitmapFactory.decodeByteArray(bytes,0,bytes.length);
+    }
+    static byte[] exportCloud(Context context, String id) throws IOException {
+        return key().decrypt(0, id, Files.readAllBytes(new File(dir(context), id).toPath()));
+    }
+    static boolean hasCloudPhoto(Context context, String id) {
+        return new File(dir(context), id).isFile() && new File(dir(context), id + ".small").isFile();
+    }
+    static void importCloud(Context context, String id, byte[] bytes) throws IOException {
+        if (!id.matches("[0-9a-f-]{36}")) throw new IOException("Invalid attachment ID");
+        var bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        if (!"image/webp".equals(bounds.outMimeType) || bounds.outWidth <= 0 || bounds.outHeight <= 0
+                || (long) bounds.outWidth * bounds.outHeight > 6_100_000L) throw new IOException("Invalid attachment");
+        var sample = new BitmapFactory.Options();
+        sample.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(bounds.outWidth, bounds.outHeight) / 240));
+        Bitmap thumbnail = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, sample);
+        if (thumbnail == null) throw new IOException("Invalid attachment");
+        try {
+            dir(context).mkdirs();
+            Files.write(new File(dir(context), id).toPath(), key().encrypt(0, id, bytes));
+            write(context, id + ".small", thumbnail);
+        } finally {
+            thumbnail.recycle();
+        }
     }
     private static Bitmap resize(Bitmap b,int limit){
         int w=b.getWidth(),h=b.getHeight();

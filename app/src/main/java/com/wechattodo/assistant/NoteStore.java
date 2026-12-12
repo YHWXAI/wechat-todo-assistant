@@ -9,7 +9,8 @@ final class NoteStore extends SQLiteOpenHelper {
     record Note(long id,String title,String body,String category,boolean pinned,long created){}
     private static final String KEY = "hedge.notes.v1";
     private NoteCipher cipher;
-    NoteStore(Context c){super(c,"notes.db",null,3);}
+    private final Context context;
+    NoteStore(Context c){super(c,"notes.db",null,4);context=c.getApplicationContext();}
     @Override public void onOpen(SQLiteDatabase db) {
         cipher = NoteCipher.open(KEY, false);
     }
@@ -17,11 +18,18 @@ final class NoteStore extends SQLiteOpenHelper {
         NoteCipher.open(KEY, true);
         categories(db);
         db.execSQL("CREATE TABLE notes(id INTEGER PRIMARY KEY,title BLOB,body BLOB,category TEXT,pinned INTEGER,created INTEGER,edited INTEGER)");
+        cloudIdentity(db);
     }
     public void onUpgrade(SQLiteDatabase db,int old,int next){
         if(old<2)categories(db);
         // SQLiteOpenHelper commits the schema version only after all rows succeed.
         if(old<3)migrate(db, NoteCipher.open(KEY, true));
+        if(old<4)cloudIdentity(db);
+    }
+
+    private static void cloudIdentity(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE notes ADD COLUMN cloud_id TEXT");
+        db.execSQL("CREATE UNIQUE INDEX note_cloud_id ON notes(cloud_id)");
     }
 
     static void migrate(SQLiteDatabase db, NoteCipher cipher) {
@@ -67,6 +75,7 @@ final class NoteStore extends SQLiteOpenHelper {
             }
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
+        CloudSync.schedule(context);
     }
     void reorder(List<String> names){
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
@@ -74,6 +83,7 @@ final class NoteStore extends SQLiteOpenHelper {
             for(int i=0;i<names.size();i++)db.execSQL("UPDATE categories SET position=? WHERE name=?",new Object[]{i,names.get(i)});
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
+        CloudSync.schedule(context);
     }
     List<Note> list(){
         List<Note> out=new ArrayList<>();
@@ -83,15 +93,19 @@ final class NoteStore extends SQLiteOpenHelper {
         return out;
     }
     long save(Note n){
+        return save(n, null);
+    }
+    long save(Note n, String cloudId){
         ContentValues v=new ContentValues();
         v.put("category",n.category());
         v.put("pinned",n.pinned());v.put("edited",System.currentTimeMillis());
+        if (cloudId != null) v.put("cloud_id", cloudId);
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
             long id = n.id();
             if (id == 0) {
-                v.put("created", System.currentTimeMillis());
+                v.put("created", n.created() > 0 ? n.created() : System.currentTimeMillis());
                 id = db.insertOrThrow("notes", null, v);
             }
             v.put("title", cipher.seal(id, "title", n.title()));
@@ -101,7 +115,11 @@ final class NoteStore extends SQLiteOpenHelper {
             db.setTransactionSuccessful();return id;
         } finally {
             db.endTransaction();
+            CloudSync.schedule(context);
         }
     }
-    void delete(long id){getWritableDatabase().delete("notes","id=?",new String[]{""+id});}
+    void delete(long id){
+        getWritableDatabase().delete("notes","id=?",new String[]{""+id});
+        CloudSync.schedule(context);
+    }
 }

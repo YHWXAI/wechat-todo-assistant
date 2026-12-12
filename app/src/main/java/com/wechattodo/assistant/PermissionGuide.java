@@ -19,12 +19,12 @@ final class PermissionGuide {
     private static final String DONE = "permission_guide_done", ASKED = "notification_requested";
     private static final int BACKGROUND = 2, LISTENER = 3;
     private final PhoneGuide phone = PhoneGuide.current();
-    private final String[] titles = {"发送通知", "准时提醒", phone.name() + "后台设置", "读取通知（可选）"};
+    private final String[] titles = {"发送通知", "准时提醒", phone.name() + "后台设置", "自动建立待办"};
     private final String[] details = {
         "接收待办、固定提醒和倒计时通知。",
         "允许设置精确闹钟，减少提醒延迟。",
-        phone.steps(),
-        "用于识别聊天待办和快递取件码。开启后可读取通知中的私人信息。"
+        phone.steps()+" 厂商专属开关需在系统中查看。",
+        "需允许读取通知，才能识别聊天待办和快递取件码。通知可能包含私人信息。"
     };
     private final MainActivity host;
     private final SharedPreferences prefs;
@@ -33,6 +33,11 @@ final class PermissionGuide {
     private AlertDialog dialog;
     private TextView hint, primary, skip;
     private boolean visible, waiting, reviewed, resumed;
+    private boolean vendorTip(){
+        return !prefs.getBoolean("vendor_tip_seen",false)
+                && !phone.name().equals("系统")
+                && (!phone.name().equals("三星") || !enabled(host,BACKGROUND));
+    }
     // -1 means a single row was chosen. Advance before leaving so denial never loops.
     private int next = -1;
 
@@ -57,11 +62,15 @@ final class PermissionGuide {
         out.putInt("guide.next", next);
     }
 
+    static boolean listenerGranted(Context c){
+        return enabled(c,LISTENER);
+    }
+
     static boolean enabled(Context c, int index) {
         return switch (index) {
             case 0 -> Reminders.appEnabled(c);
             case 1 -> c.getSystemService(AlarmManager.class).canScheduleExactAlarms();
-            case BACKGROUND -> false; // Vendor settings always require manual verification.
+            case BACKGROUND -> Reminders.background(c)==Reminders.Background.EXEMPT;
             case LISTENER -> c.getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(
                     new ComponentName(c, WeChatListener.class));
             default -> throw new IllegalArgumentException();
@@ -81,24 +90,18 @@ final class PermissionGuide {
             visible = true;
         }
         if (!visible) return;
+
         if (dialog == null) build();
         refresh();
         if (!waiting && next >= 0) advance();
     }
 
-    void open() {
-        visible = true;
-        reviewed = false;
-        next = -1;
-        build();
-        refresh();
-    }
 
     private void finish() {
         prefs.edit().putBoolean(DONE, true).apply();
         visible = false;
         next = -1;
-        dialog.dismiss();
+        if (dialog != null) dialog.dismiss();
         dialog = null;
         host.guideClosed();
     }
@@ -139,20 +142,17 @@ final class PermissionGuide {
             detail.setPadding(0,d(5),0,0);
             row.addView(detail);
             row.setOnClickListener(v -> {
-                if (!waiting && !enabled(host,index)) {
+                if (!waiting && (index==BACKGROUND || !enabled(host,index))) {
                     next = -1;
-                    if (index == BACKGROUND) reviewed = true;
+                    if(index==BACKGROUND) prefs.edit().putBoolean("vendor_tip_seen",true).apply();
+                    reviewed = false;
                     request(index);
                 }
             });
             body.addView(row);
-            if (i+1<titles.length) {
-                View divider = new View(host);
-                divider.setBackgroundColor(0xffd9dfda);
-                body.addView(divider,-1,1);
-            }
+
         }
-        TextView later = text("稍后可在「设置 → 提醒状态检查」调整",13,0xff59665f,false);
+        TextView later = text("稍后可在「设置」中调整",13,0xff59665f,false);
         later.setGravity(Gravity.CENTER);
         later.setPadding(0,d(6),0,d(20));
         body.addView(later);
@@ -162,10 +162,10 @@ final class PermissionGuide {
         primary = text("",15,INK,true);
         button(skip,false);
         button(primary,true);
-        skip.setOnClickListener(v -> finish());
+        skip.setOnClickListener(v -> { if(reviewed) host.showReminderTest(); else finish(); });
         primary.setOnClickListener(v -> {
             if (waiting) return;
-            if (reviewed) finish();
+            if (reviewed || firstMissing()<0) finish();
             else { next=0; advance(); }
         });
         actions.addView(skip,new LinearLayout.LayoutParams(0,-2,1));
@@ -179,22 +179,28 @@ final class PermissionGuide {
         dialog.setCanceledOnTouchOutside(false);
     }
 
+    private boolean missing(int index) {
+        if (index == BACKGROUND)
+            return Reminders.background(host) == Reminders.Background.RESTRICTED;
+        return !enabled(host,index);
+    }
+
+    private int firstMissing() {
+        for (int i=0; i<titles.length; i++) if (missing(i)) return i;
+        return -1;
+    }
+
     private void refresh() {
-        for (int i = 0; i < titles.length; i++) {
-            boolean on = enabled(host, i);
-            String action = i == BACKGROUND
-                    ? (Reminders.backgroundRestricted(host) ? "受限制  ›" : "去核对  ›")
-                    : "去开启  ›";
-            states[i].setText(on ? "已开启" : action);
-            states[i].setTextColor(on ? 0xff657069 : GREEN);
-            rows[i].setClickable(!on);
-            rows[i].setFocusable(!on);
+        for (int i=0; i<titles.length; i++) {
+            boolean optional=i==BACKGROUND && !missing(i) && vendorTip();
+            rows[i].setVisibility(missing(i)||optional ? View.VISIBLE : View.GONE);
+            states[i].setText(optional?"建议设置  ›":"去开启  ›");
         }
-        boolean ready = enabled(host, 0) && enabled(host, 1);
-        hint.setText(reviewed ? "请核对后台设置，按需开启通知读取" : "逐项设置提醒，通知读取可单独开启");
-        skip.setVisibility(reviewed ? View.GONE : View.VISIBLE);
-        skip.setText("暂时跳过");
-        primary.setText(reviewed ? "完成" : ready ? "核对后台设置" : "依次设置");
+        if(firstMissing()<0) reviewed=true;
+        hint.setText(firstMissing()<0?(vendorTip()?"建议检查后台设置，减少锁屏提醒延迟":"可测试一次，确认能收到提醒"):reviewed ? "未开启的权限可稍后在设置中调整" : "按提示授权，后台设置可稍后调整");
+        skip.setVisibility(reviewed && !Reminders.appEnabled(host) ? View.GONE : View.VISIBLE);
+        skip.setText(reviewed ? "测试提醒" : "稍后设置");
+        primary.setText(reviewed ? "完成" : "去开启");
     }
 
     void returned() {
@@ -205,9 +211,9 @@ final class PermissionGuide {
 
     private void advance() {
         // Reading other apps’ notifications is an explicit opt-in.
-        while(next<=BACKGROUND){
+        while(next<=LISTENER){
             int index=next++;
-            if(!enabled(host,index)){request(index);return;}
+            if(missing(index)){request(index);return;}
         }
         next=-1;
         reviewed=true;
