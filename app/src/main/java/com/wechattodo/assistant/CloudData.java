@@ -38,8 +38,21 @@ final class CloudData {
             var data = new JSONObject().put("title", item.title()).put("time", item.detail())
                     .put("days", item.days()).put("enabled", item.enabled()).put("rule", item.origin() == null ? "" : item.origin())
                     .put("photos", new JSONArray(PhotoStore.ids(context, "r" + item.id())));
-            put(items, repeatId(item), "repeat", data);
+            put(items, utilityId(item), "repeat", data);
         }
+        for (var parcel : Utilities.list(context, false)) {
+            var data = new JSONObject().put("code", parcel.title()).put("address", parcel.detail())
+                    .put("arrival", parcel.at()).put("origin", parcel.origin());
+            put(items, utilityId(parcel), "parcel", data);
+        }
+        for (var timer : Timers.list(context)) {
+            if (timer.ringing() || timer.left(context) <= 0) continue;
+            var data = new JSONObject().put("name", timer.name()).put("total", timer.total())
+                    .put("target", timer.wall()).put("fixed", timer.fixed()).put("paused", timer.paused())
+                    .put("photos", new JSONArray(PhotoStore.ids(context, "c" + timer.id())));
+            put(items, timer.id(), "timer", data);
+        }
+        CloudPreferences.snapshot(context, items);
         if (notes) {
             try (var store = new NoteStore(context)) {
                 int position = 0;
@@ -72,7 +85,7 @@ final class CloudData {
         return UUID.nameUUIDFromBytes(("hedge.note.category:" + name).getBytes(StandardCharsets.UTF_8)).toString();
     }
 
-    private static String repeatId(Utilities.Item item) {
+    private static String utilityId(Utilities.Item item) {
         String suffix = item.id().substring(1);
         try {
             return UUID.fromString(suffix).toString();
@@ -131,8 +144,51 @@ final class CloudData {
             case "note" -> applyNote(context, item);
             case "repeat" -> applyRepeat(context, item);
             case "category" -> applyCategory(context, item);
+            case "parcel" -> applyParcel(context, item);
+            case "timer" -> applyTimer(context, item);
+            case "settings" -> CloudPreferences.apply(context, item);
             default -> throw new IllegalArgumentException("Unknown record type");
         }
+    }
+
+    private static void applyParcel(Context context, Item item) throws Exception {
+        var existing = Utilities.list(context, false).stream()
+                .filter(entry -> utilityId(entry).equals(item.id())).findFirst().orElse(null);
+        var data = item.data();
+        if (data == null) {
+            if (existing != null) Utilities.remove(context, existing);
+            return;
+        }
+        Utilities.put(context, new Utilities.Item(existing == null ? "p" + item.id() : existing.id(),
+                data.getString("code"), data.getString("address"), 0, true,
+                data.getLong("arrival"), data.optString("origin")));
+    }
+
+    static boolean expiredTimer(Item item) throws Exception {
+        return "timer".equals(item.kind()) && item.data() != null && item.data().getLong("paused") == 0
+                && item.data().getLong("target") <= System.currentTimeMillis();
+    }
+
+    private static void applyTimer(Context context, Item item) throws Exception {
+        String id = UUID.fromString(item.id()).toString();
+        var data = item.data();
+        if (data == null || expiredTimer(item)) {
+            var current = Timers.get(context, id);
+            if (current != null && current.left(context) > 0) Timers.finish(context, id, false);
+            return;
+        }
+        long target = data.getLong("target");
+        long total = data.getLong("total");
+        long paused = data.getLong("paused");
+        if (total <= 0 || paused < 0 || paused > total) throw new IllegalArgumentException("Invalid timer");
+        long left = paused > 0 ? paused : target - System.currentTimeMillis();
+        if (left <= 0) return;
+        var timer = new Timers.Timer(id, data.getString("name"), total, target,
+                Math.addExact(android.os.SystemClock.elapsedRealtime(), left), Timers.bootId(context),
+                data.getBoolean("fixed"), paused, false);
+        PhotoStore.save(context, "c" + id, photoIds(data));
+        Timers.put(context, timer);
+        Timers.schedule(context, timer);
     }
 
     private static void applyTask(Context context, Item item) throws Exception {
@@ -191,7 +247,7 @@ final class CloudData {
 
     private static void applyRepeat(Context context, Item item) throws Exception {
         var existing = Utilities.list(context, true).stream()
-                .filter(entry -> repeatId(entry).equals(item.id())).findFirst().orElse(null);
+                .filter(entry -> utilityId(entry).equals(item.id())).findFirst().orElse(null);
         if (item.data() == null) {
             if (existing != null) Utilities.remove(context, existing);
             return;

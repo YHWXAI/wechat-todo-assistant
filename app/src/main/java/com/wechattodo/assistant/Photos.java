@@ -21,7 +21,8 @@ final class Photos {
     private boolean loaded,busy,closed;
     private Uri camera;
     private Activity activity;
-    private LinearLayout row;
+    private LinearLayout row, shortcut;
+    private TextView photoCount;
     private Runnable changed;
     private Dialog dialog;
     private boolean editable;
@@ -44,7 +45,29 @@ final class Photos {
         row=new LinearLayout(a);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,dp(8),0,dp(8));
         scroll.addView(row);draw();return scroll;
     }
+    View shortcut(PageHeader header){
+        shortcut=new LinearLayout(activity);
+        shortcut.setGravity(Gravity.CENTER);
+        shortcut.setVisibility(View.INVISIBLE);
+        ImageView icon=new ImageView(activity);
+        icon.setImageResource(R.drawable.ic_editor_photo);
+        shortcut.addView(icon,dp(23),dp(23));
+        photoCount=new TextView(activity);
+        photoCount.setTextSize(13);
+        photoCount.setTextColor(GREEN);
+        shortcut.addView(photoCount);
+        shortcut.setOnClickListener(v->choose(true));
+        header.addView(shortcut,dp(48),dp(48));
+        updateShortcut();
+        return shortcut;
+    }
+    private void updateShortcut(){
+        if(shortcut==null)return;
+        photoCount.setText(ids.isEmpty()?"":" "+ids.size());
+        shortcut.setContentDescription(ids.isEmpty()?"添加图片":"管理图片，已添加"+ids.size()+"张");
+    }
     void detach(){
+        shortcut=null;photoCount=null;
         if(dialog!=null)dialog.dismiss();
         dialog=null;activity=null;row=null;changed=null;
     }
@@ -61,9 +84,12 @@ final class Photos {
         try{PhotoStore.save(c,owner,ids);staged.clear();return true;}
         catch(RuntimeException e){toast(c,"图片保存失败，请检查存储空间后重试");return false;}
     }
+    List<String> snapshot(){return List.copyOf(ids);}
+    boolean importing(){return busy;}
     boolean empty(){return ids.isEmpty();}
     private void draw(){
         if(row==null)return;
+        updateShortcut();
         row.removeAllViews();
         for(String id:ids){
             FrameLayout box=new FrameLayout(activity);
@@ -84,7 +110,7 @@ final class Photos {
             var lp=new LinearLayout.LayoutParams(dp(66),dp(66));lp.rightMargin=dp(10);row.addView(box,lp);
         }
         if(editable&&(ids.size()<LIMIT||busy)){
-            TextView plus=button(busy?"…":"＋",25,this::choose);
+            TextView plus=button(busy?"…":"＋",25,()->choose(false));
             plus.setContentDescription("添加图片");plus.setTextColor(GREEN);
             GradientDrawable g=background(Color.TRANSPARENT,dp(13));
             g.setStroke(Math.max(1,dp(1)),0xff94a69c,dp(4),dp(3));plus.setBackground(g);
@@ -106,7 +132,7 @@ final class Photos {
             }catch(Exception e){main.post(()->{if(id.equals(image.getTag()))image.setImageResource(android.R.drawable.ic_dialog_alert);});}
         });
     }
-    private void choose(){
+    private void choose(boolean compact){
         if(busy)return;
         View focused=activity.getCurrentFocus();
         if(focused!=null)focused.clearFocus();
@@ -114,9 +140,13 @@ final class Photos {
         Dialog d=dialog=new Dialog(activity);d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout l=new LinearLayout(activity);l.setOrientation(LinearLayout.VERTICAL);
         l.setBackground(background(SoftSurface.BG,dp(24)));l.setPadding(dp(18),dp(10),dp(18),dp(12));
-        TextView heading=button("添加图片",19,()->{});heading.setTypeface(Typeface.DEFAULT_BOLD);l.addView(heading,-1,dp(52));
-        l.addView(button("从相册选择",17,()->{d.dismiss();pick();}),-1,dp(54));
-        l.addView(button("拍照",17,()->{d.dismiss();capture();}),-1,dp(54));
+        boolean manage=compact&&!ids.isEmpty();
+        TextView heading=button(manage?"管理图片":"添加图片",19,()->{});heading.setTypeface(Typeface.DEFAULT_BOLD);l.addView(heading,-1,dp(52));
+        if(manage)l.addView(button("查看图片（"+ids.size()+"）",17,()->{d.dismiss();preview(0);}),-1,dp(54));
+        if(ids.size()<LIMIT){
+            l.addView(button("从相册选择",17,()->{d.dismiss();pick();}),-1,dp(54));
+            l.addView(button("拍照",17,()->{d.dismiss();capture();}),-1,dp(54));
+        }
         l.addView(button("取消",17,d::dismiss),-1,dp(54));
         d.setContentView(l);d.show();Window w=d.getWindow();w.setBackgroundDrawable(new ColorDrawable(0));
         w.setGravity(Gravity.BOTTOM);var attr=w.getAttributes();attr.y=dp(22);w.setAttributes(attr);

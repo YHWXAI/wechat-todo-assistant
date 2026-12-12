@@ -148,7 +148,6 @@ final class VoiceInput {
         s.startY=startY;
         s.mic.setPressed(true);
         s.primary.setEnabled(false);
-        s.primary.setAlpha(.5f);
         s.preview.setVisibility(View.VISIBLE);
         s.preview.setText("正在准备麦克风…");
         s.mic.setText("松开结束");
@@ -171,7 +170,6 @@ final class VoiceInput {
         s.preview.setVisibility(View.GONE);
         s.preview.setText("");
         s.primary.setEnabled(true);
-        s.primary.setAlpha(1f);
         s.mic.setPressed(false);
         s.mic.setText(s.idle);
     }

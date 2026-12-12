@@ -74,14 +74,17 @@ final class Dashboard {
         TextView dateLabel=text(today.format(DateTimeFormatter.ofPattern("M月d日　EEEE",Locale.CHINA)),13,MUTED,false);
         dateLabel.setGravity(Gravity.CENTER);stack(title,dateLabel,3);head.title(title);
         ImageView cal=icon(R.drawable.ic_nav_daily);
-        cal.setColorFilter(INK);pad(cal,11,11);raised(cal,23);
+        cal.setColorFilter(INK);cal.setBackground(new android.graphics.drawable.InsetDrawable(new SoftSurface(cal,23,false),dp(1)));
+        pad(cal,12,12);
         cal.setContentDescription("按日期查看待办");
         cal.setOnClickListener(v->chooseDate());
-        head.addView(cal,dp(46),dp(46));
+        head.addView(cal,dp(48),dp(48));
         stack(page,head,18);
         String warning=Reminders.issue(a).message();
         if(!warning.isEmpty()){
             TextView notice=text(warning+"　›",14,RED,false);pad(notice,14,12);
+            notice.setMinHeight(dp(48));
+            notice.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             GradientDrawable bg=new GradientDrawable();bg.setColor(0xfff6e7de);bg.setCornerRadius(dp(14));notice.setBackground(bg);
             notice.setOnClickListener(v->warningAction.run());stack(page,notice,14);
         }

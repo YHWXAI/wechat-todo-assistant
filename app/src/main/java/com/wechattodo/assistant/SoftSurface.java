@@ -20,9 +20,9 @@ final class SoftSurface extends Drawable {
     private final float scale, radius;
     private final boolean inset;
     private Shader surface;
+    private Path inputFace, inputOutside;
     private final Rect tile = new Rect();
     private final boolean button, primary;
-    private Shader rim;
     private record Key(float scale, float radius, boolean button) {}
     private final Key key;
     private static final android.util.LruCache<Key, Bitmap> shadows =
@@ -32,6 +32,12 @@ final class SoftSurface extends Drawable {
 
     SoftSurface(View v, int corner, boolean recessed) {
         this(v,corner,recessed,false,false);
+    }
+    static SoftSurface input(View v, int corner) {
+        var field = new SoftSurface(v, corner, true);
+        field.inputFace = new Path();
+        field.inputOutside = new Path();
+        return field;
     }
     static SoftSurface button(View v,int corner,boolean primary,boolean pressed) {
         return new SoftSurface(v,corner,pressed,true,primary);
@@ -45,30 +51,46 @@ final class SoftSurface extends Drawable {
         key=new Key(scale,radius,button);
     }
     @Override protected void onBoundsChange(Rect b) {
+        if (inputFace != null) {
+            box.set(b);
+            inputFace.rewind();
+            inputFace.addRoundRect(box, radius, radius, Path.Direction.CW);
+            inputOutside.rewind();
+            inputOutside.setFillType(Path.FillType.EVEN_ODD);
+            box.inset(-12 * scale, -12 * scale);
+            inputOutside.addRect(box, Path.Direction.CW);
+            inputOutside.addPath(inputFace);
+            return;
+        }
         if(button) {
             int light=primary?0xffc0ce85:0xfff5f8f5, dark=primary?0xffa4b75b:0xffe8ede9;
             surface=new LinearGradient(b.left,b.top,b.right,b.bottom,
                     inset?dark:light,inset?light:dark,Shader.TileMode.CLAMP);
-            rim=new LinearGradient(b.left,b.top,b.left,b.bottom,
-                    inset?0x48596850:0xbaffffff,0x00ffffff,Shader.TileMode.CLAMP);
             return;
         }
         surface=new LinearGradient(b.left,b.top,b.right,b.bottom,
                 inset?0xffc4cec6:FACE_LIGHT,inset?0xffffffff:FACE_DARK,Shader.TileMode.CLAMP);
     }
     @Override public void draw(Canvas canvas) {
+        if (inputFace != null) {
+            // Only the shadows cast inward from outside the field are visible.
+            int save = canvas.save();
+            canvas.clipPath(inputFace);
+            canvas.drawColor(BG);
+            paint.setColor(BG);
+            paint.setShadowLayer(4 * scale, -2 * scale, -2 * scale, 0xe6ffffff);
+            canvas.drawPath(inputOutside, paint);
+            paint.setShadowLayer(4 * scale, 2 * scale, 2 * scale, 0x48586860);
+            canvas.drawPath(inputOutside, paint);
+            paint.clearShadowLayer();
+            canvas.restoreToCount(save);
+            return;
+        }
         if(!inset) drawShadow(canvas);
         paint.setShader(surface);
         layer(canvas,0,0,0,Color.WHITE);
         paint.setShader(null);
-        if(button) {
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(scale);
-            paint.setShader(rim);
-            layer(canvas,0,0,.5f,Color.WHITE);
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.FILL);
-        } else if(inset) {
+        if(!button && inset) {
             for(int i=1;i<=6;i++) layer(canvas,i*.22f,i*.22f,i*.65f,0x52edf0ed);
         }
     }

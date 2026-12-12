@@ -16,6 +16,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.wechattodo.assistant.MonitoringRules.App;
 import com.wechattodo.assistant.MonitoringRules.Conversation;
@@ -59,7 +60,7 @@ public final class MonitoringActivity extends Activity {
         LinearLayout page = column();
         page.setPadding(dp(20), 0, dp(20), dp(20));
         scroll.addView(page);
-        add(page, label("微信群请填写完整群名和本人群昵称。消息需明确 @ 你并交给你办理。仅 @所有人会跳过。其他软件可填写群资料辅助识别。",
+        add(page, label("微信群仅识别已添加群聊中明确 @ 你并交给你的任务，忽略 @所有人。",
                 14, SUBTLE), 6);
         LinearLayout group=column();
         group.setBackground(new SoftSurface(group,23,false));
@@ -83,7 +84,8 @@ public final class MonitoringActivity extends Activity {
     }
 
     private void updateManage(App app, Button manage) {
-        manage.setText(getString(R.string.managed_group_count,groups(app).size()));
+        int count = groups(app).size();
+        manage.setText(count == 0 ? "添加群聊　›" : getString(R.string.managed_group_count,count));
         manage.setContentDescription(app.label + " · " + manage.getText());
     }
 
@@ -93,17 +95,16 @@ public final class MonitoringActivity extends Activity {
 
     private void manage(App app, Button button) {
         List<Conversation> entries = groups(app);
-        AlertDialog.Builder dialog = new ThemeUi.Builder(this).setTitle(app.label + "群聊资料")
-                .setPositiveButton("添加群聊", (view, which) -> edit(app, button, null))
-                .setNegativeButton("关闭", null);
         if (entries.isEmpty()) {
-            dialog.setMessage("还没有添加群聊资料。请使用聊天中显示的群名称。");
-        } else {
-            String[] labels = entries.stream().map(entry -> entry.title()
-                    + (entry.aliases().isEmpty() ? "" : "（" + String.join("、", entry.aliases()) + "）")).toArray(String[]::new);
-            dialog.setItems(labels, (view, which) -> edit(app, button, entries.get(which)));
+            edit(app, button, null);
+            return;
         }
-        dialog.show();
+        String[] labels = entries.stream().map(entry -> entry.title()
+                + (entry.aliases().isEmpty() ? "" : "（" + String.join("、", entry.aliases()) + "）")).toArray(String[]::new);
+        new ThemeUi.Builder(this).setTitle(app.label + "群聊")
+                .setItems(labels, (view, which) -> edit(app, button, entries.get(which)))
+                .setPositiveButton("添加群聊", (view, which) -> edit(app, button, null))
+                .setNegativeButton("关闭", null).show();
     }
 
     private void edit(App app, Button button, Conversation previous) {
@@ -112,18 +113,21 @@ public final class MonitoringActivity extends Activity {
         EditText title = new EditText(this);
         ThemeUi.field(title);title.setSingleLine(true);
         title.setFilters(new InputFilter[]{new InputFilter.LengthFilter(120)});
-        title.setHint("群名称（与聊天标题一致）");
+        title.setHint("完整群名（与聊天标题一致）");
+        title.setMinHeight(dp(48));
         title.setText(previous == null ? "" : previous.title());
         add(fields, title, 0);
 
         EditText aliases = new EditText(this);
         ThemeUi.field(aliases);aliases.setMaxLines(3);
         aliases.setFilters(new InputFilter[]{new InputFilter.LengthFilter(400)});
-        aliases.setHint("我在群中的昵称（可填多个，用逗号分隔）");
+        aliases.setHint(app == App.WECHAT ? "我的群昵称（多个用逗号分隔）" : "我的群昵称（选填）");
+        aliases.setMinHeight(dp(48));
         aliases.setText(previous == null ? "" : String.join("、", previous.aliases()));
         add(fields, aliases, 14);
         CheckBox shared = new CheckBox(this);
-        shared.setText("群里有人和我同名，仅凭这个名字时跳过");
+        shared.setText("群里有人和我同名，不只凭昵称判断");
+        shared.setMinimumHeight(ThemeUi.dp(this,48));
         shared.setChecked(previous != null && previous.sharedAlias());
         add(fields, shared, 4);
 
@@ -136,7 +140,7 @@ public final class MonitoringActivity extends Activity {
                     .setNegativeButton("取消", null).setPositiveButton("移除", (confirm, action) -> {
                         settings.save(app, previous, null);
                         updateManage(app, button);
-                        manage(app, button);
+                        if (!groups(app).isEmpty()) manage(app, button);
                     }).show());
         }
         AlertDialog dialog = builder.create();
@@ -166,7 +170,7 @@ public final class MonitoringActivity extends Activity {
             settings.save(app, previous, new Conversation(name, true, names, shared.isChecked()));
             updateManage(app, button);
             dialog.dismiss();
-            manage(app, button);
+            Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
         }));
         dialog.show();ThemeUi.style(dialog);
     }

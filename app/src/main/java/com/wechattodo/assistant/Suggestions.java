@@ -33,6 +33,7 @@ public final class Suggestions extends BroadcastReceiver {
     }
     static void setTime(Context c,Slot s,LocalTime t){
         saveTime(prefs(c),s,t);
+        CloudSync.changed(c);
     }
     private static void saveTime(SharedPreferences p,Slot s,LocalTime t){
         p.edit().putString(s.name(),t.toString()).remove("last"+s).remove("count"+s).apply();

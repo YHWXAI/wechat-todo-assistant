@@ -75,14 +75,23 @@ final class Timers {
             // Retry when timers are reconciled.
         }
     }
-    static synchronized void finish(Context c,String id,boolean again){
-        Timer t=get(c,id);if(t==null)return;
+    static synchronized String finish(Context c,String id,boolean again){
+        Timer t=get(c,id);if(t==null)return null;
+        String nextId=null;
         c.getSystemService(AlarmManager.class).cancel(action(c,id,"fire"));
         c.getSystemService(NotificationManager.class).cancel(id,1);
         db(c).edit().remove(id).apply();
-        if(!again)PhotoStore.clear(c,"c"+id);
-        if(again){Timer n=start(c,id,t.name,t.total,t.total,false);put(c,n);schedule(c,n);}
+        if(again){
+            // A finished timer may already have a cloud deletion. Restart as a new run.
+            nextId=UUID.randomUUID().toString();
+            Timer n=start(c,nextId,t.name,t.total,t.total,false);
+            PhotoStore.save(c,"c"+n.id,PhotoStore.ids(c,"c"+id));
+            put(c,n);
+            schedule(c,n);
+        }
+        PhotoStore.clear(c,"c"+id);
         TaskStore.signalChange(c);
+        return nextId;
     }
     private static final WeakHashMap<Activity,Map<String,AlertDialog>> dialogs=new WeakHashMap<>();
     static void alert(Activity a){

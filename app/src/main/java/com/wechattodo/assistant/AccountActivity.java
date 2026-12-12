@@ -6,7 +6,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 
 import org.json.JSONObject;
-import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.InputFilter;
@@ -29,7 +28,7 @@ public final class AccountActivity extends Activity {
     private static final String DEMO_PHONE = "13800008000";
     private static final String CONTINUE_INTENT = "continue_intent";
     private static final String REVERIFY = "reverify";
-    private static final String LOCAL_ONLY = "未开启时，所有内容仅保存在本机，无云端备份。";
+    private static final String LOCAL_ONLY = "仅保存在本机，尚无云端备份。可点「立即同步」备份一次。";
     private boolean enteringCode;
     private String phone = "";
 
@@ -87,11 +86,9 @@ public final class AccountActivity extends Activity {
         add(form, text(this, enteringCode ? "短信验证码" : "手机号码", 15, false), 0);
         EditText field = new EditText(this);
         field.setSingleLine(true);
+        ThemeUi.field(field);
         field.setTextSize(17);
-        field.setTextColor(SoftSurface.INK);
         field.setPadding(dp(this, 14), 0, dp(this, 14), 0);
-        field.setMinHeight(dp(this, 48));
-        field.setBackground(new SoftSurface(field, 14, true));
         field.setContentDescription(enteringCode ? "短信验证码" : "手机号码");
         field.setInputType(enteringCode ? InputType.TYPE_CLASS_NUMBER : InputType.TYPE_CLASS_PHONE);
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(enteringCode ? 6 : 11)});
@@ -136,7 +133,12 @@ public final class AccountActivity extends Activity {
                         if (isFinishing() || isDestroyed() || !submit.isAttachedToWindow()) return;
                         if (verifying) {
                             CloudApi.state(this).edit().remove(CloudSync.STATUS).apply();
-                            continueToApp();
+                            if (getIntent().getBooleanExtra(REVERIFY, false)) continueToApp();
+                            else {
+                                field.setEnabled(false);
+                                submit.setText("正在检查云端内容…");
+                                showRestore(this, submit, this::continueToApp);
+                            }
                         } else {
                             phone = number;
                             enteringCode = true;
@@ -201,13 +203,10 @@ public final class AccountActivity extends Activity {
         LinearLayout cloud = card(host);
         add(page, cloud, 16);
         Switch toggle = new Switch(host);
-        toggle.setText("云端同步");
+        toggle.setText("自动同步");
         toggle.setTextSize(16);
         toggle.setTextColor(SoftSurface.INK);
-        toggle.setThumbTintList(ColorStateList.valueOf(0xfffafcf9));
-        toggle.setTrackTintList(new ColorStateList(
-                new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ThemeUi.OLIVE, 0xffc7d0ca}));
-        toggle.setMinHeight(dp(host, 48));
+        ThemeUi.styleSwitch(toggle);
         add(cloud, toggle, 0);
         TextView hint = text(host, LOCAL_ONLY, 14, false);
         hint.setTextColor(ThemeUi.MUTED_TEXT);
@@ -223,6 +222,12 @@ public final class AccountActivity extends Activity {
         ThemeUi.button(restore, false);
         add(page, restore, 16);
 
+        Button clear = new Button(host);
+        clear.setText("清空云端数据");
+        ThemeUi.button(clear, false);
+        clear.setTextColor(ThemeUi.buttonText(ThemeUi.RED));
+        add(page, clear, 12);
+
         Button verify = new Button(host);
         verify.setText("重新验证手机号");
         ThemeUi.button(verify, false);
@@ -234,14 +239,19 @@ public final class AccountActivity extends Activity {
         Runnable render = () -> {
             boolean enabled = state.getBoolean(CloudApi.ENABLED, false);
             toggle.setChecked(enabled);
-            entryState.setText(enabled ? "已开启" : "未开启");
-            syncNow.setVisibility(enabled ? View.VISIBLE : View.GONE);
+            entryState.setText(enabled ? "自动同步" : "手动同步");
             if (enabled) {
                 String status = state.getString(CloudSync.STATUS, "待同步");
                 hint.setText(host.getString(state.getBoolean(CloudApi.NOTES, false)
                         ? R.string.cloud_status_with_notes : R.string.cloud_status_local_notes, status));
+            } else if (state.getLong(CloudSync.LAST_SYNC, 0) > 0) {
+                String time = android.text.format.DateFormat.format("MM月dd日 HH:mm",
+                        state.getLong(CloudSync.LAST_SYNC, 0)).toString();
+                hint.setText(host.getString(R.string.cloud_manual_last, time));
             } else if (state.getBoolean("ever_backed_up", false)) {
-                hint.setText("关闭后，新改动仅保存在本机。此前已同步的内容仍可恢复。");
+                hint.setText("云端已有备份。需要时点「立即同步」更新。");
+            } else if (CloudSync.CLEARED.equals(state.getString(CloudSync.STATUS, ""))) {
+                hint.setText(R.string.cloud_cleared_hint);
             } else {
                 hint.setText(LOCAL_ONLY);
             }
@@ -265,90 +275,205 @@ public final class AccountActivity extends Activity {
                 return;
             }
             toggle.setChecked(false);
-            var includeNotes = new android.widget.CheckBox(host);
-            includeNotes.setText("同时同步笔记和笔记图片");
-            includeNotes.setChecked(state.getBoolean(CloudApi.NOTES, false));
-            var options = column(host);
-            options.setPadding(dp(host, 24), 0, dp(host, 24), dp(host, 8));
-            add(options, text(host, "待办、固定提醒和关联图片将同步到云端。", 14, false), 4);
-            add(options, includeNotes, 8);
-            new ThemeUi.Builder(host).setTitle("开启云端同步").setView(options)
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("开启", (dialog, button) -> {
-                        state.edit().putBoolean(CloudApi.ENABLED, true)
-                                .putBoolean(CloudApi.NOTES, includeNotes.isChecked()).putString(CloudSync.STATUS, "待同步").apply();
-                        CloudSync.schedule(host);
-                        render.run();
-                    }).show();
+            showSyncOptions(host, toggle, true, (notes, epoch) -> {
+                state.edit().putBoolean(CloudApi.ENABLED, true).putBoolean(CloudApi.NOTES, notes)
+                        .putString(CloudSync.STATUS, "待同步").apply();
+                CloudSync.changed(host);
+            });
         });
-        syncNow.setOnClickListener(view -> runSync(host, syncNow, false, render));
-        restore.setOnClickListener(view -> showRestore(host, restore, render));
+        syncNow.setOnClickListener(view -> {
+            if (CloudSync.enabled(host)) {
+                runAction(host, syncNow, context -> CloudSync.sync(context, false).message(), render);
+            } else {
+                showSyncOptions(host, syncNow, false, (notes, epoch) -> {
+                    toggle.setEnabled(false);
+                    restore.setEnabled(false);
+                    clear.setEnabled(false);
+                    runAction(host, syncNow, context -> {
+                        try {
+                            var result = CloudSync.syncOnce(context, notes, epoch);
+                            if (result.conflict()) return "存在同步冲突，本机内容已保留";
+                            return notes ? "同步完成，已包含笔记" : "同步完成，未包含笔记";
+                        } catch (Exception failure) {
+                            return failureMessage(context, failure, "本次同步未完成，请手动重试");
+                        }
+                    }, () -> {
+                        toggle.setEnabled(true);
+                        restore.setEnabled(true);
+                        clear.setEnabled(true);
+                        render.run();
+                    });
+                });
+            }
+        });
+        restore.setOnClickListener(view -> showRestore(host, restore, null));
+        clear.setOnClickListener(view -> withSummary(host, clear, null, summary -> {
+            if (summary.optLong("revision") == 0 && summary.optLong("photos") == 0) {
+                toast(host, "云端暂无数据");
+                return;
+            }
+            new ThemeUi.Builder(host).setTitle("清空云端数据？")
+                    .setMessage(contents(summary) + "\n\n将永久删除此账号的全部云端数据和图片，无法恢复。各设备保留本机内容并停止同步。再次同步会重新上传本机内容。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确认清空", (dialog, button) -> {
+                        clear.setEnabled(false);
+                        CloudSync.IO.execute(() -> {
+                            String message;
+                            try {
+                                CloudSync.clearCloud(host.getApplicationContext(), summary);
+                                message = CloudSync.CLEARED;
+                            } catch (Exception failure) {
+                                message = failureMessage(host, failure, "未能确认清空结果，请联网后重新查看");
+                            }
+                            String result = message;
+                            host.runOnUiThread(() -> {
+                                if (host.isFinishing() || host.isDestroyed()) return;
+                                clear.setEnabled(true);
+                                toast(host, result);
+                            });
+                        });
+                    }).show();
+        }));
         render.run();
     }
 
-    private static void showRestore(Activity host, Button action, Runnable render) {
+    private static void showSyncOptions(Activity host, View action, boolean automatic,
+                                        java.util.function.BiConsumer<Boolean, Long> confirm) {
+        withSummary(host, action, null, summary -> {
+            var state = CloudApi.state(host);
+            var includeNotes = new android.widget.CheckBox(host);
+            includeNotes.setText("同时同步笔记、分类和图片");
+            includeNotes.setChecked(automatic && state.getBoolean(CloudApi.NOTES, false));
+            var options = column(host);
+            options.setPadding(dp(host, 24), 0, dp(host, 24), dp(host, 8));
+            String scope = "同步待办、固定提醒、快递、倒计时、关联图片和个性化设置（含群名和昵称）。删除操作也会同步。";
+            if (CloudSync.CLEARED.equals(state.getString(CloudSync.STATUS, ""))) {
+                scope = "云端已清空，继续会重新上传本机内容。\n" + scope;
+            }
+            add(options, text(host, scope, 14, false), 4);
+            add(options, includeNotes, 8);
+            new ThemeUi.Builder(host).setTitle(automatic ? "开启自动同步" : "仅同步这一次")
+                    .setView(options).setNegativeButton("取消", null)
+                    .setPositiveButton(automatic ? "开启" : "同步一次", (dialog, button) ->
+                            confirm.accept(includeNotes.isChecked(), summary.optLong("epoch"))).show();
+        });
+    }
+
+    private static String contents(JSONObject summary) {
+        var parts = new java.util.ArrayList<String>();
+        for (String key : new String[]{"task", "repeat", "parcel", "timer", "note", "category", "settings", "photos"}) {
+            int count = summary.optInt(key);
+            if (count == 0) continue;
+            parts.add(switch (key) {
+                case "task" -> "待办 " + count + " 项";
+                case "repeat" -> "固定提醒 " + count + " 项";
+                case "parcel" -> "快递待取 " + count + " 件";
+                case "timer" -> "倒计时 " + count + " 个";
+                case "note" -> "笔记 " + count + " 条";
+                case "category" -> "笔记分类 " + count + " 个";
+                case "settings" -> "个性化设置 " + count + " 项";
+                default -> "图片 " + count + " 张";
+            });
+        }
+        return String.join("、", parts);
+    }
+
+    private static void toast(Activity host, String message) {
+        android.widget.Toast.makeText(host, message, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private static String failureMessage(Context context, Exception failure, String fallback) {
+        if (failure instanceof CloudApi.HttpError http) {
+            if (http.status == 401) {
+                String message = "登录已到期，请重新验证";
+                CloudApi.state(context).edit().putString(CloudSync.STATUS, message).apply();
+                return message;
+            }
+            if (http.status == 409 || http.status == 412) return "云端内容已变化，请重新查看";
+        }
+        return fallback;
+    }
+
+    private static boolean hasContent(JSONObject summary) {
+        for (String key : new String[]{"task", "repeat", "note", "category", "parcel", "timer", "settings"}) {
+            if (summary.optInt(key) > 0) return true;
+        }
+        return false;
+    }
+
+    private static void withSummary(Activity host, View action, Runnable onFailure,
+                                    java.util.function.Consumer<JSONObject> callback) {
         action.setEnabled(false);
         var context = host.getApplicationContext();
         CloudSync.IO.execute(() -> {
             try {
-                var summary = CloudApi.json("GET", "/v1/records/summary", CloudApi.token(context), null);
-                int tasks = summary.getInt("task");
-                int repeats = summary.getInt("repeat");
-                int notes = summary.getInt("note");
-                if (tasks + repeats + notes > 0) {
-                    CloudApi.state(context).edit().putBoolean("ever_backed_up", true).apply();
-                }
+                var summary = CloudSync.summary(context);
+                CloudApi.state(context).edit().putBoolean("ever_backed_up", hasContent(summary)).apply();
                 host.runOnUiThread(() -> {
                     if (host.isFinishing() || host.isDestroyed()) return;
                     action.setEnabled(true);
-                    var dialog = new ThemeUi.Builder(host).setTitle("恢复云端内容");
-                    if (tasks + repeats + notes == 0) {
-                        dialog.setMessage("这个账号暂无可恢复的云端内容。").setPositiveButton("知道了", null);
-                    } else {
-                        dialog.setMessage(host.getString(R.string.cloud_restore_summary, tasks, repeats, notes))
-                                .setNegativeButton("取消", null)
-                                .setPositiveButton("恢复", (window, button) -> runSync(host, action, true, render));
-                    }
-                    dialog.show();
+                    callback.accept(summary);
                 });
             } catch (Exception failure) {
-                boolean expired = failure instanceof CloudApi.HttpError http && http.status == 401;
-                if (expired) CloudApi.state(context).edit().putString(CloudSync.STATUS, "登录已到期，请重新验证").apply();
+                String message = failureMessage(context, failure, "暂时无法读取云端内容");
                 host.runOnUiThread(() -> {
                     if (host.isFinishing() || host.isDestroyed()) return;
                     action.setEnabled(true);
-                    android.widget.Toast.makeText(host, expired ? "登录已到期，请重新验证" : "暂时无法读取云端内容",
-                            android.widget.Toast.LENGTH_LONG).show();
+                    toast(host, message);
+                    if (onFailure != null) onFailure.run();
                 });
             }
         });
     }
 
-    private static void runSync(Activity host, Button action, boolean restore, Runnable render) {
+    private static void showRestore(Activity host, Button action, Runnable afterLogin) {
+        boolean firstLogin = afterLogin != null;
+        withSummary(host, action, afterLogin, summary -> {
+            if (!hasContent(summary)) {
+                if (firstLogin) afterLogin.run();
+                else toast(host, "这个账号暂无可恢复的云端内容");
+                return;
+            }
+            var dialog = new ThemeUi.Builder(host).setTitle(firstLogin ? "发现云端内容" : "恢复云端内容");
+            dialog.setMessage(contents(summary) + "\n\n将与本机内容合并。已结束的倒计时不会重启。提醒权限需在本机开启。"
+                    + (firstLogin ? "恢复后自动同步仍默认关闭。" : ""))
+                    .setNegativeButton(firstLogin ? "暂不恢复" : "取消", (window, button) -> {
+                        if (firstLogin) afterLogin.run();
+                    })
+                    .setPositiveButton("立即恢复", (window, button) -> {
+                        if (firstLogin) action.setText("正在恢复…");
+                        runAction(host, action, AccountActivity::restoreContent, firstLogin ? afterLogin : () -> {});
+                    });
+            if (firstLogin) dialog.setOnCancelListener(window -> afterLogin.run());
+            dialog.show();
+        });
+    }
+
+    private static String restoreContent(Context context) {
+        try {
+            var result = CloudSync.restore(context);
+            if (result.conflict()) return "存在同步冲突，本机内容已保留";
+            return result.changed() == 0 ? "没有新的云端内容可恢复"
+                    : "已恢复 " + result.changed() + " 项，请检查提醒权限";
+        } catch (Exception failure) {
+            return failureMessage(context, failure, "恢复未完成，请检查网络后重试");
+        }
+    }
+
+    private static void runAction(Activity host, Button action,
+                                  java.util.function.Function<Context, String> operation, Runnable render) {
         action.setEnabled(false);
+        CharSequence label = action.getText();
+        if ("立即同步".contentEquals(label)) action.setText("正在同步…");
         Context context = host.getApplicationContext();
         CloudSync.IO.execute(() -> {
-            String message;
-            try {
-                var result = CloudSync.run(context, restore);
-                if (result.conflict()) message = "存在同步冲突，本机内容已保留";
-                else message = restore ? (result.changed() == 0 ? "没有新的云端内容可恢复"
-                        : "已恢复 " + result.changed() + " 项，请检查提醒权限") : "已同步";
-                if (!restore && CloudSync.enabled(context)) {
-                    CloudApi.state(context).edit().putBoolean("ever_backed_up", true)
-                            .putString(CloudSync.STATUS, message).apply();
-                }
-            } catch (Exception failure) {
-                boolean unauthorized = failure instanceof CloudApi.HttpError http && http.status == 401;
-                message = unauthorized ? "登录已到期，请重新验证" : (restore ? "恢复未完成，请检查网络后重试" : "同步未完成，请联网后重试");
-                CloudApi.state(context).edit().putString(CloudSync.STATUS, message).apply();
-            }
-            String resultText = message;
+            String resultText = operation.apply(context);
             host.runOnUiThread(() -> {
                 if (host.isFinishing() || host.isDestroyed()) return;
+                action.setText(label);
                 action.setEnabled(true);
+                toast(host, resultText);
                 render.run();
-                android.widget.Toast.makeText(host, resultText, android.widget.Toast.LENGTH_LONG).show();
             });
         });
     }

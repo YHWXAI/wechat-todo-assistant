@@ -15,9 +15,9 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
 class SwipeCardLayout extends FrameLayout {
-    static final int ACTION_BLUE = 0xff448cca;
-    static final int ACTION_AMBER = 0xffd99530;
-    static final int ACTION_RED = 0xffe56661;
+    static final int ACTION_BLUE = 0xff386c98;
+    static final int ACTION_AMBER = 0xff925f23;
+    static final int ACTION_RED = 0xffb34640;
 
     private final LinearLayout swipeActions;
     private final int swipeWidth;
@@ -140,14 +140,13 @@ class SwipeCardLayout extends FrameLayout {
         button.setOnClickListener(view -> {
             if (closeSwipe()) listener.run();
         });
-        button.setTextColor(0xFFFFFFFF);
+        button.setTextColor(ThemeUi.buttonText(0xFFFFFFFF));
         button.setTextSize(14);
         button.setMinWidth(0);
         button.setMinimumWidth(0);
         button.setPadding(0, 0, 0, 0);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), new ColorDrawable(color), null));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22000000), new ColorDrawable(enabled ? color : ThemeUi.DISABLED_BG), null));
         button.setEnabled(enabled);
-        if (!enabled) button.setAlpha(0.55f);
         swipeActions.addView(button, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
     }
 

@@ -68,11 +68,14 @@ public final class MainActivity extends Activity {
     private static final int INK = SoftSurface.INK;
     private static final int SUBTLE = 0xFF475D55;
     private static final int GREEN = ThemeUi.GREEN;
-    private static final int WHITE = 0xFFFFFFFF;
     private static final String SELECTED_TAB = "selected_tab";
     private static final String EXPANDED_TASK = "expanded_task";
-    private static final String SORT_BY_DEADLINE = "sort_by_deadline";
-    private static final String CLIPBOARD_ENABLED = "clipboard_enabled";
+    static SharedPreferences personalSettings(Context context) {
+        return context.getSharedPreferences("MainActivity", MODE_PRIVATE);
+    }
+
+    static final String SORT_BY_DEADLINE = "sort_by_deadline";
+    static final String CLIPBOARD_ENABLED = "clipboard_enabled";
     private static final String LAST_CLIPBOARD_TIMESTAMP = "last_clipboard_timestamp";
     private static final long NO_EXPANDED_TASK = -1;
 
@@ -83,7 +86,10 @@ public final class MainActivity extends Activity {
                 if(resumed&&selectedTab==Tab.SETTINGS)showPermissions();
                 return;
             }
-            if(resumed)Timers.alert(MainActivity.this);
+            if (resumed) {
+                refreshPortableSettings();
+                Timers.alert(MainActivity.this);
+            }
             refreshChangedTasks();
         }
     };
@@ -114,6 +120,7 @@ public final class MainActivity extends Activity {
     private TextView suggestionState,listenerState,reminderState,exactState;
     private TextView count;
     private View taskSort;
+    private android.widget.Switch clipboardSwitch;
 
     private static final String OPEN_REPEAT="com.wechattodo.assistant.OPEN_REPEAT";
 
@@ -222,12 +229,12 @@ public final class MainActivity extends Activity {
         page.setClipChildren(false);
         page.setClipToPadding(false);
         taskList.setClipChildren(false);
-        add(page, taskList, 0);
+        page.addView(taskList, new LinearLayout.LayoutParams(-1, -2, 1));
         return screen;
     }
 
     private View createTaskSortControl() {
-        SharedPreferences preferences = getPreferences(MODE_PRIVATE);
+        SharedPreferences preferences = personalSettings(this);
         sortByDeadline = preferences.getBoolean(SORT_BY_DEADLINE, true);
         String[] options = {getString(R.string.task_sort_added), getString(R.string.task_sort_deadline)};
         Button sort = sortRow(true, R.drawable.ic_sort_dropdown);
@@ -239,7 +246,7 @@ public final class MainActivity extends Activity {
         LinearLayout panel = column();
         Button current = sortRow(true, R.drawable.ic_sort_up);
         Button alternative = sortRow(false, 0);
-        int height = Math.max(dp(40), sort.getLineHeight() + dp(8));
+        int height = Math.max(dp(48), sort.getLineHeight() + dp(8));
         panel.addView(current, -1, height);
         panel.addView(alternative, -1, height);
         GradientDrawable surface = new GradientDrawable();
@@ -279,6 +286,7 @@ public final class MainActivity extends Activity {
             dismissSort();
             sortByDeadline = !sortByDeadline;
             preferences.edit().putBoolean(SORT_BY_DEADLINE, sortByDeadline).apply();
+            CloudSync.changed(this);
             sort.setText(options[sortByDeadline ? 1 : 0]);
             sort.setStateDescription(sort.getText());
             expandedTaskId = NO_EXPANDED_TASK;
@@ -323,6 +331,8 @@ public final class MainActivity extends Activity {
         Button row = button("", null);
         row.setBackground(null);
         row.setStateListAnimator(null);
+        row.setMinHeight(dp(48));
+        row.setMinimumHeight(dp(48));
         row.setMinWidth(0);
         row.setMinimumWidth(0);
         row.setPaddingRelative(dp(8), 0, 0, 0);
@@ -403,7 +413,7 @@ public final class MainActivity extends Activity {
         return value;
     }
 
-    private TextView health, backgroundState, soundMode, listenerHint, backgroundHint;
+    private TextView backgroundState, soundMode, listenerHint, backgroundHint;
     private TextView dueNotificationState;
 
     void showReminderTest() {
@@ -431,12 +441,8 @@ public final class MainActivity extends Activity {
     }
 
     private void reminderSettings(LinearLayout permissions) {
-        health = label("", 17, INK, true);
-        health.setGravity(Gravity.CENTER);
-        add(permissions, health, 8);
-
         LinearLayout access = card();
-        add(permissions, access, 16);
+        add(permissions, access, 8);
         reminderState = settingRow(access, "发送通知", R.drawable.ic_bell, "", () -> openNotificationSettings(null));
         exactState = settingRow(access, "准时提醒", R.drawable.home_clock, "", () ->
                 openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
@@ -450,7 +456,7 @@ public final class MainActivity extends Activity {
         add(access,backgroundHint,0);
         listenerState=settingRow(access,"自动建立待办",R.drawable.ic_chat,"",()->
             new ThemeUi.Builder(this).setTitle("自动建立待办")
-                .setMessage("允许读取通知后，刺猬待办可识别聊天待办和快递取件码。通知可能包含私人消息。关闭后仍可手动添加待办。")
+                .setMessage("允许读取通知后可识别待办和取件码。通知可能包含私人消息，关闭后仍可手动添加待办。")
                 .setNegativeButton("取消",null).setPositiveButton("去设置",(d,i)->
                     openSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))).show());
         listenerHint=label("",14,SUBTLE,false);
@@ -488,7 +494,7 @@ public final class MainActivity extends Activity {
         LinearLayout last=card();add(page,last,19);
         settingRow(last,"应用更新",R.drawable.ic_update,"v"+BuildConfig.VERSION_NAME,()->showSetting(2));
 
-        add(times,label("消息没有说具体几点时，助手会参考以下时间。你可以在添加待办前调整。",14,SUBTLE,false),12);
+        add(times,label("消息没写具体时间时，助手会参考以下设置。",14,SUBTLE,false),12);
         LinearLayout slots=card();add(times,slots,18);
         for(var slot:SuggestionPolicy.Slot.COMMON){
             TextView value=settingRow(slots,slot.label,0,Suggestions.time(this,slot).toString(),()->{});
@@ -501,7 +507,7 @@ public final class MainActivity extends Activity {
                 });
             });
         }
-        add(times,label("同一类建议连续三次调整到相同时间并确认后，助手会记住你的偏好。",13,SUBTLE,false),18);
+        add(times,label("同一时段连续 3 次改到同一时间并确认后，自动记住新时间。",13,SUBTLE,false),18);
         android.widget.ImageView logo=new android.widget.ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(66),dp(66));
@@ -511,9 +517,8 @@ public final class MainActivity extends Activity {
         TextView version=label("当前版本　v"+BuildConfig.VERSION_NAME,14,SUBTLE,false);
         version.setGravity(Gravity.CENTER);add(update,version,6);
         LinearLayout updater=card();add(update,updater,36);
-        add(updater,label("版本更新",17,INK,true),6);
         UpdateDownloadView downloadView=new UpdateDownloadView(this);add(updater,downloadView,10);
-        Button check=button("检查并下载更新",null),install=button("安装已下载的更新",null);
+        Button check=button("检查并下载更新",null),install=button("安装更新",null);
         ThemeUi.button(check,true);ThemeUi.button(install,true);
         add(updater,check,18);add(updater,install,12);
         updates=new UpdateController(this,downloadView,check,install,()->selectedTab==Tab.SETTINGS && settingsIndex==2);
@@ -673,6 +678,7 @@ public final class MainActivity extends Activity {
         if (guide == null) return;
         CloudSync.schedule(this);
         resumed = true;
+        refreshPortableSettings();
         clipboardCheckPending = true;
         sourceIcons.clear();
         if (selectedTab == Tab.SETTINGS) {
@@ -705,33 +711,40 @@ public final class MainActivity extends Activity {
         if (hasFocus) checkClipboard();
     }
 
+    private void refreshPortableSettings() {
+        var prefs = personalSettings(this);
+        if (clipboardSwitch != null) clipboardSwitch.setChecked(prefs.getBoolean(CLIPBOARD_ENABLED, true));
+        boolean deadline = prefs.getBoolean(SORT_BY_DEADLINE, true);
+        if (deadline != sortByDeadline && taskSort instanceof Button sort) {
+            dismissSort();
+            sortByDeadline = deadline;
+            sort.setText(deadline ? R.string.task_sort_deadline : R.string.task_sort_added);
+            sort.setStateDescription(sort.getText());
+        }
+        if (selectedTab == Tab.SETTINGS && settingsIndex == 1) refreshTimes();
+    }
+
     private void addClipboardSwitch(LinearLayout group) {
-        SharedPreferences preferences = getPreferences(MODE_PRIVATE);
+        SharedPreferences preferences = personalSettings(this);
         LinearLayout row=settingLine(group,R.drawable.ic_clip);
         android.widget.Switch toggle=new android.widget.Switch(this);
+        clipboardSwitch = toggle;
         toggle.setText(R.string.clipboard_title);
         toggle.setTextSize(16);
         toggle.setPadding(dp(12),0,0,0);
         toggle.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         toggle.setTooltipText(getString(R.string.clipboard_help));
         toggle.setTextColor(INK);
-        toggle.setMinHeight(dp(48));
-        // The platform track has built-in transparency which dilutes even an opaque tint.
-        GradientDrawable track = new GradientDrawable();
-        track.setSize(dp(34), dp(16));
-        track.setCornerRadius(dp(8));
-        track.setColor(new ColorStateList(
-                new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{ThemeUi.OLIVE, 0xffdce1dd}));
-        int inset = Math.max(0, (toggle.getThumbDrawable().getIntrinsicHeight() - dp(16)) / 2);
-        toggle.setTrackTintList(null);
-        toggle.setTrackDrawable(new android.graphics.drawable.InsetDrawable(track, 0, inset, 0, inset));
-        toggle.setThumbTintList(ColorStateList.valueOf(WHITE));
+        ThemeUi.styleSwitch(toggle);
         toggle.setChecked(preferences.getBoolean(CLIPBOARD_ENABLED, true));
-        toggle.setOnCheckedChangeListener((button, enabled) ->
-                preferences.edit().putBoolean(CLIPBOARD_ENABLED, enabled).apply());
+        toggle.setOnCheckedChangeListener((button, enabled) -> {
+            if (preferences.getBoolean(CLIPBOARD_ENABLED, true) == enabled) return;
+            preferences.edit().putBoolean(CLIPBOARD_ENABLED, enabled).apply();
+            CloudSync.changed(this);
+        });
         row.addView(toggle,new LinearLayout.LayoutParams(0,dp(52),1));
-        row.getChildAt(0).setOnClickListener(v->toggle.performClick());
+        row.setOnClickListener(v->toggle.performClick());
+        row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
     private void checkClipboard() {
@@ -743,7 +756,7 @@ public final class MainActivity extends Activity {
     private static byte[] lastClipDigest;
     private static long lastClipTime;
     static void importClipboard(android.app.Activity activity){
-        SharedPreferences preferences=activity.getSharedPreferences("MainActivity",MODE_PRIVATE);
+        SharedPreferences preferences=personalSettings(activity);
         if (!preferences.getBoolean(CLIPBOARD_ENABLED, true)) return;
         ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
         ClipDescription description = clipboard.getPrimaryClipDescription();
@@ -809,12 +822,6 @@ public final class MainActivity extends Activity {
         boolean listener = hasListenerAccess();
         boolean reminders = Reminders.appEnabled(this);
         boolean exact=getSystemService(AlarmManager.class).canScheduleExactAlarms();
-        String warning=Reminders.issue(this).message();
-        health.setVisibility(warning.isEmpty()?View.GONE:View.VISIBLE);
-        health.setText(warning);
-        health.setTextColor(warning.isEmpty() ? INK : ThemeUi.RED);
-        health.setOnClickListener(warning.isEmpty() ? null : v -> resolveReminderIssue());
-        health.setClickable(!warning.isEmpty());
         var background = Reminders.background(this);
         backgroundState.setText(background==Reminders.Background.EXEMPT?"已允许":background.label);
         backgroundHint.setVisibility(background==Reminders.Background.RESTRICTED?View.VISIBLE:View.GONE);
@@ -828,7 +835,7 @@ public final class MainActivity extends Activity {
         boolean quiet = filter == NotificationManager.INTERRUPTION_FILTER_NONE
                 || filter == NotificationManager.INTERRUPTION_FILTER_PRIORITY
                 || filter == NotificationManager.INTERRUPTION_FILTER_ALARMS;
-        soundMode.setText("提醒声音 · 跟随系统 · "+mode+(quiet?" · 勿扰已开启":""));
+        soundMode.setText("提醒跟随系统 · "+mode+(quiet?" · 勿扰已开启":""));
         boolean dueEnabled = Reminders.allowed(this, Reminders.CHANNEL);
         dueNotificationState.setText(!reminders ? "先开启通知" : dueEnabled ? "已开启" : "已关闭");
         dueNotificationState.setTextColor(dueEnabled ? GREEN : ThemeUi.RED);
@@ -841,7 +848,7 @@ public final class MainActivity extends Activity {
         listenerState.setText(connected?"已开启":listener?"需检查":"去开启");
         listenerState.setTextColor(connected?GREEN:0xffad571c);
         listenerHint.setVisibility(connected?View.GONE:View.VISIBLE);
-        listenerHint.setText(listener?"已授权，通知监听暂未连接。若持续未连接，请重新开启通知读取。":"开启后可识别聊天待办和快递取件码。");
+        listenerHint.setText(listener?"已授权但未连接。若未恢复，请重新开启通知读取。":"开启后可识别聊天待办和快递取件码。");
         reminderState.setText(reminders?R.string.enabled:R.string.disabled);
         exactState.setText(exact?R.string.enabled:R.string.disabled);
     }
@@ -861,7 +868,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void openNotificationSettings(String channel) {
+    void openNotificationSettings(String channel) {
         boolean specific = channel != null && Reminders.appEnabled(this);
         Intent intent = new Intent(specific ? Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
                 : Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -870,7 +877,7 @@ public final class MainActivity extends Activity {
         openSettings(intent);
     }
 
-    private void openSettings(Intent intent) {
+    void openSettings(Intent intent) {
         try {
             startActivity(intent);
         } catch (ActivityNotFoundException | SecurityException unavailable) {
@@ -906,11 +913,15 @@ public final class MainActivity extends Activity {
         homeViewport.setVisibility(dashboard()?View.VISIBLE:View.GONE);
         taskScroll.setVisibility(dashboard()?View.GONE:View.VISIBLE);
         taskHeader.setVisibility(dashboard()?View.GONE:View.VISIBLE);
-        count.setVisibility(dashboard()?View.GONE:View.VISIBLE);
+        count.setVisibility(View.GONE);
         if(utilityPage()){
             boolean repeat=selectedTab==Tab.REPEAT;
-            int n=new UtilityList(this,repeat,taskList).render();
-            showCount(n,n+(repeat?" 项已开启":" 件待取"));
+            List<Utilities.Item> items=Utilities.list(this,repeat);
+            boolean empty=items.isEmpty();
+            taskList.setGravity(empty ? Gravity.CENTER_VERTICAL : Gravity.TOP);
+            if (empty) add(taskList,ThemeUi.emptyMessage(this,repeat?"暂无固定提醒":"暂无待取快递"),0);
+            int n=new UtilityList(this,repeat,taskList).render(items);
+            if (!empty) showCount(n,n+(repeat?" 项已开启":" 件待取"));
             return;
         }
         long now=renderedAt.toInstant().toEpochMilli();
@@ -944,12 +955,24 @@ public final class MainActivity extends Activity {
         if (visible.stream().noneMatch(task -> task.id() == expandedTaskId)) {
             expandedTaskId = NO_EXPANDED_TASK;
         }
+        boolean empty=visible.isEmpty();
+        taskList.setGravity(empty ? Gravity.CENTER_VERTICAL : Gravity.TOP);
+        if (empty) {
+            dismissSort();
+            taskSort.setVisibility(View.GONE);
+            String message = viewingOverdue ? "没有超时待办" : selectedDay!=null ? "当天暂无待办"
+                    : selectedTab==Tab.WORK ? "暂无工作待办" : "暂无日常待办";
+            add(taskList,ThemeUi.emptyMessage(this,message),0);
+            return;
+        }
+        if (sortOverlay.getVisibility()!=View.VISIBLE) taskSort.setVisibility(View.VISIBLE);
         int open = showTaskList(visible,now,reusable);
         showCount(open,getString(R.string.task_count,open));
         refreshCountdowns();
     }
 
     private void showCount(int open,String countText){
+        count.setVisibility(View.VISIBLE);
         SpannableString emphasized=new SpannableString(countText);
         emphasized.setSpan(new RelativeSizeSpan(1.52f),0,Integer.toString(open).length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         count.setTextSize(15);
@@ -957,7 +980,6 @@ public final class MainActivity extends Activity {
     }
 
     private int showTaskList(List<TaskStore.Task> tasks,long now,Map<TaskStore.Task,TaskCardView> reusable) {
-        if(tasks.isEmpty()) add(taskList,label(getString(R.string.empty_tasks),14,SUBTLE,false),14);
         Map<String,List<TaskStore.Task>> groups=new LinkedHashMap<>();
         List<TaskStore.Task> completed=new ArrayList<>();
         ZoneId zone=ZoneId.systemDefault();

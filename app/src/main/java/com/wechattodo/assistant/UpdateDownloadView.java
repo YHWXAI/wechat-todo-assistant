@@ -56,7 +56,7 @@ final class UpdateDownloadView extends LinearLayout {
         LayoutParams sizeLayout = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         sizeLayout.topMargin = dp(6);
         addView(size, sizeLayout);
-        showMessage(context.getString(R.string.update_source));
+        showMessage(context.getString(R.string.checking_update));
     }
 
     void showMessage(String message) {

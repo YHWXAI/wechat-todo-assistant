@@ -75,7 +75,6 @@ final class BottomNavigation extends FrameLayout {
         GradientDrawable cap = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{0xfffafcf9, 0xffe0e6e1});
         cap.setShape(GradientDrawable.OVAL);
-        cap.setStroke(dp(1), 0x88ffffff);
         add.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22556655),
                 new android.graphics.drawable.InsetDrawable(cap, dp(5)), null));
         add.setOnClickListener(view -> onAdd.run());

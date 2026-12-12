@@ -6,7 +6,16 @@ import android.database.sqlite.*;
 import java.util.*;
 
 final class NoteStore extends SQLiteOpenHelper {
-    record Note(long id,String title,String body,String category,boolean pinned,long created){}
+    record Note(long id,String title,String body,String category,boolean pinned,long created){
+        // Keep the complete source for editing, searching, copying and syncing.
+        String preview() {
+            var lines=body.lines().map(String::strip).filter(line -> !line.isEmpty()).iterator();
+            if (!lines.hasNext()) return "";
+            String first=lines.next();
+            if (!first.equals(title.strip())) return first;
+            return lines.hasNext() ? lines.next() : "";
+        }
+    }
     private static final String KEY = "hedge.notes.v1";
     private NoteCipher cipher;
     private final Context context;
@@ -75,7 +84,7 @@ final class NoteStore extends SQLiteOpenHelper {
             }
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
-        CloudSync.schedule(context);
+        CloudSync.noteChanged(context);
     }
     void reorder(List<String> names){
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
@@ -83,7 +92,7 @@ final class NoteStore extends SQLiteOpenHelper {
             for(int i=0;i<names.size();i++)db.execSQL("UPDATE categories SET position=? WHERE name=?",new Object[]{i,names.get(i)});
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
-        CloudSync.schedule(context);
+        CloudSync.noteChanged(context);
     }
     List<Note> list(){
         List<Note> out=new ArrayList<>();
@@ -115,11 +124,11 @@ final class NoteStore extends SQLiteOpenHelper {
             db.setTransactionSuccessful();return id;
         } finally {
             db.endTransaction();
-            CloudSync.schedule(context);
+            CloudSync.noteChanged(context);
         }
     }
     void delete(long id){
         getWritableDatabase().delete("notes","id=?",new String[]{""+id});
-        CloudSync.schedule(context);
+        CloudSync.noteChanged(context);
     }
 }

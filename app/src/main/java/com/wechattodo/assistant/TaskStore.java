@@ -381,7 +381,7 @@ final class TaskStore extends SQLiteOpenHelper {
 
     static void signalChange(Context context) {
         context.sendBroadcast(new Intent(CHANGED).setPackage(context.getPackageName()));
-        CloudSync.schedule(context);
+        CloudSync.changed(context);
     }
 
     private static Task read(Cursor cursor) {

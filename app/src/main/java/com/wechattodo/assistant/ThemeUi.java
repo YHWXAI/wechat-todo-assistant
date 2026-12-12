@@ -2,6 +2,7 @@ package com.wechattodo.assistant;
 
 import android.app.*;
 import android.content.Context;
+import android.content.res.ColorStateList;
 
 import android.graphics.Typeface;
 import android.graphics.drawable.*;
@@ -46,11 +47,15 @@ final class ThemeUi {
         }
         picker.setValue(value);
         picker.setWrapSelectorWheel(twoDigits);
+        styleWheel(picker,label,textPixels);
+        return picker;
+    }
+
+    static void styleWheel(NumberPicker picker, String label, float textPixels) {
         picker.setSelectionDividerHeight(0);
         picker.setTextColor(INK);
         picker.setTextSize(textPixels);
         picker.setContentDescription(label);
-        return picker;
     }
 
     static void buttonSize(TextView v,int size){
@@ -59,12 +64,22 @@ final class ThemeUi {
         if(v.getTextSize()<minimum)v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,minimum);
     }
 
+    static final int DISABLED_BG=0xffe1e6e2, DISABLED_INK=0xff747f78;
+    static ColorStateList buttonText(int active) {
+        return new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},
+                new int[]{DISABLED_INK,active});
+    }
+
     static void button(TextView v,boolean primary){
         button(v,primary,BUTTON_RADIUS,BUTTON_HEIGHT);
     }
     static void button(TextView v,boolean primary,int corner,int height){
         Context c=v.getContext();
         StateListDrawable bg=new StateListDrawable();
+        GradientDrawable disabled = new GradientDrawable();
+        disabled.setCornerRadius(dp(c,corner));
+        disabled.setColor(DISABLED_BG);
+        bg.addState(new int[]{-android.R.attr.state_enabled}, disabled);
         bg.addState(new int[]{android.R.attr.state_pressed},SoftSurface.button(v,corner,primary,true));
         bg.addState(new int[0],SoftSurface.button(v,corner,primary,false));
         v.setBackgroundTintList(null);
@@ -72,7 +87,7 @@ final class ThemeUi {
         v.setElevation(0);
         v.setClipToOutline(false);
         v.setBackground(bg);
-        v.setTextColor(primary?0xff34421d:INK);
+        v.setTextColor(buttonText(primary?0xff34421d:INK));
         v.setTypeface(Typeface.create(Typeface.DEFAULT,primary?600:500,false));
         buttonSize(v,15);
         v.setLetterSpacing(0);
@@ -96,10 +111,46 @@ final class ThemeUi {
         v.setContentDescription(label);
     }
 
+    static TextView emptyMessage(Context context, String message) {
+        TextView label = new TextView(context);
+        label.setGravity(Gravity.CENTER);
+        label.setTextSize(16);
+        label.setTextColor(MUTED_TEXT);
+        label.setText(message);
+        return label;
+    }
+
+    static void styleSwitch(Switch toggle) {
+        Context c = toggle.getContext();
+        toggle.setMinHeight(dp(c,48));
+        toggle.setSwitchMinWidth(dp(c,48));
+        // Platform tracks can apply alpha even to an opaque tint.
+        GradientDrawable track = new GradientDrawable();
+        int height = dp(c,16);
+        track.setSize(dp(c,34),height);
+        track.setCornerRadius(height / 2f);
+        track.setColor(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
+                new int[]{OLIVE, 0xffd0d8d2}));
+        int inset = Math.max(0, (toggle.getThumbDrawable().getIntrinsicHeight() - height) / 2);
+        toggle.setTrackTintList(null);
+        toggle.setTrackDrawable(new InsetDrawable(track, 0, inset, 0, inset));
+        toggle.setThumbTintList(ColorStateList.valueOf(0xffffffff));
+    }
+
+    static FrameLayout dialogField(EditText field) {
+        Context c = field.getContext();
+        field(field);
+        FrameLayout holder = new FrameLayout(c);
+        holder.setPadding(dp(c,22),dp(c,8),dp(c,22),0);
+        holder.addView(field,ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        return holder;
+    }
+
     static void field(TextView v){
         int p=dp(v.getContext(),14);
         v.setBackgroundTintList(null);
-        v.setBackground(new SoftSurface(v,16,true));
+        v.setBackground(SoftSurface.input(v,12));
+        v.setMinHeight(dp(v.getContext(),48));
         v.setTextColor(INK);
         v.setHintTextColor(0xff69736e);
         v.setTextSize(16);
@@ -126,7 +177,7 @@ final class ThemeUi {
         for(int id:new int[]{-1,-2,-3}){
             Button b=d.getButton(id);
             if(b==null||b.getVisibility()!=View.VISIBLE)continue;
-            boolean danger=b.getText().toString().matches("删除|移除|确认删除|放弃");
+            boolean danger=b.getText().toString().matches("删除|移除|确认删除|确认清空|放弃");
             button(b,id==-1&&!danger);
             if(danger)b.setTextColor(RED);
             b.setMinWidth(0);b.setMinimumWidth(0);

@@ -35,7 +35,7 @@ final class TimeWheelDialog {
         NumberPicker minutes = wheel(59, initial.getMinute(), R.string.deadline_minutes);
         LinearLayout time = new LinearLayout(activity);
         time.setGravity(Gravity.CENTER);
-        time.setBackground(new SoftSurface(time,17,true));
+        time.setBackground(SoftSurface.input(time,17));
         time.addView(hours, new LinearLayout.LayoutParams(dp(88), dp(156)));
 
         TextView separator = new TextView(activity);

@@ -30,12 +30,19 @@ public final class PlanActivity extends Activity {
         LocalDate start=LocalDate.now(),end;
         long seconds=1500,target;
         boolean loaded;
+        EditorValues.Plan initial;
+        EditorValues.Plan values(){
+            return new EditorValues.Plan(name,seconds,target,h,m,kind,mask,month,
+                    kind==3?annualDay:day,start,end,photos.snapshot());
+        }
         final Photos photos=new Photos();
     }
     State s;
     LinearLayout root,page;
     BottomNavigation nav;
+    private EditorLayout editorLayout;
     EditText name;
+    private FormScroll form;
     final Handler handler=new Handler(Looper.getMainLooper());
     final List<Runnable> ticks=new ArrayList<>();
 
@@ -70,8 +77,16 @@ public final class PlanActivity extends Activity {
     void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
     void route(String route){setResult(RESULT_OK,new Intent().putExtra("route",route));finish();}
     void create(Tab tab){
-        if(tab==Tab.TIMER){resetState();s.mode="newTimer";render();}
-        else route("new:"+tab.name());
+        leaveForm(()->{
+            if(tab==Tab.TIMER){resetState();s.mode="newTimer";render();}
+            else route("new:"+tab.name());
+        });
+    }
+    private void leaveForm(Runnable next){
+        capture();
+        if(s.initial!=null && (s.photos.importing() || !s.initial.equals(s.values()))){
+            EditorLayout.confirmDiscard(this,next);
+        }else next.run();
     }
     private void resetState(){
         if(s!=null)s.photos.close(this);
@@ -102,24 +117,26 @@ public final class PlanActivity extends Activity {
 
     }
     public Object onRetainNonConfigurationInstance(){capture();return s;}
-    protected void onNewIntent(Intent i){super.onNewIntent(i);load(i);render();}
+    protected void onNewIntent(Intent i){super.onNewIntent(i);leaveForm(()->{load(i);render();});}
     protected void onCreate(Bundle b){
         super.onCreate(b);s=(State)getLastNonConfigurationInstance();
         if(s==null)load(getIntent());
         Reminders.channels(this);
         root=box(false);root.setBackgroundColor(SoftSurface.BG);
         getWindow().setDecorFitsSystemWindows(false);
-        root.setOnApplyWindowInsetsListener((v,in)->{
-            var bars=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
-            v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return in;
-        });
-        nav=new BottomNavigation(this,t->{if(t==Tab.TIMER)timers(null);else route(t.name());},()->create(Tab.TIMER));
+        nav=new BottomNavigation(this,t->{
+            if(t==Tab.TIMER && "newTimer".equals(s.mode) && Timers.list(this).isEmpty())return;
+            leaveForm(()->{if(t==Tab.TIMER)timers(null);else route(t.name());});
+        },()->create(Tab.TIMER));
+        editorLayout=new EditorLayout(root,nav);
         nav.longAdd(()->nav.choose(this::create));
         setContentView(root);getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0,this::back);render();
     }
     void back(){
-        if(s.mode.equals("timer")&&s.id!=null||s.mode.equals("newTimer")&&!Timers.list(this).isEmpty())timers(null);
-        else finish();
+        leaveForm(()->{
+            if((s.mode.equals("timer")&&s.id!=null)||(s.mode.equals("newTimer")&&!Timers.list(this).isEmpty()))timers(null);
+            else finish();
+        });
     }
     protected void onStart(){super.onStart();active=true;registerReceiver(changed,new IntentFilter(TaskStore.CHANGED),RECEIVER_NOT_EXPORTED);
         if(s.mode.equals("timer"))render();else{checkAlerts();tick();}}
@@ -150,7 +167,9 @@ public final class PlanActivity extends Activity {
         if(edit||s.id!=null)ThemeUi.addBack(head,"返回",this::back);
         TextView title=text(repeat?(s.id==null?"新建固定提醒":"编辑固定提醒"):"倒计时",23,true);
         if(!repeat)PageHeader.icon(title,R.drawable.nav_timer);head.title(title);root.addView(head,-1,-2);
-        ScrollView scroll=new ScrollView(this);scroll.setClipToPadding(false);
+        editorLayout.editing(edit);
+        form=edit?new FormScroll():null;
+        ScrollView scroll=edit?form:new ScrollView(this);scroll.setClipToPadding(false);
         // Keep scrolling fields inside the viewport when the keyboard lifts the footer.
         scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->
             v.setClipBounds(new android.graphics.Rect(0,0,r-l,b-t)));
@@ -158,6 +177,10 @@ public final class PlanActivity extends Activity {
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         nav.select(repeat?Tab.REPEAT:Tab.TIMER);nav.enabled(!edit);
         if(repeat)repeatForm();else if(edit)timerForm();else timerList(timers);
+        if(edit){
+            form.shortcut=s.photos.shortcut(head);
+            if(s.initial==null)s.initial=s.values();
+        }
         root.addView(nav,-1,nav.heightWithInset(0));
         tick();checkAlerts();
     }
@@ -165,9 +188,70 @@ public final class PlanActivity extends Activity {
         if(isChangingConfigurations())s.photos.detach();else s.photos.close(this);
         super.onDestroy();
     }
+    /** Reserve the selected time before spending any remaining height on thumbnails. */
+    private final class FormScroll extends ScrollView {
+        View strip, shortcut, wheels;
+        TextView summary;
+        LinearLayout frequency;
+        View repeatLabel, choices, timerOptions, nextReminder;
+
+        FormScroll() { super(PlanActivity.this); }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            boolean full = true, compact = false, shortRepeat = false;
+            if (editorLayout.typing() && MeasureSpec.getMode(hs) != MeasureSpec.UNSPECIFIED) {
+                int width = MeasureSpec.getSize(ws) - page.getPaddingLeft() - page.getPaddingRight();
+                int room = MeasureSpec.getSize(hs) - page.getPaddingTop()
+                        - EditorLayout.rowHeight(name, width) - EditorLayout.rowHeight(wheels, width);
+                compact = room < 0 && !wheels.hasFocus();
+                int photos = EditorLayout.rowHeight(strip, width);
+                if (frequency != null) {
+                    // Fit the entire day/week/month/year selector before optional spacing.
+                    int inner = width - frequency.getPaddingLeft() - frequency.getPaddingRight();
+                    int gap = ((MarginLayoutParams) frequency.getLayoutParams()).topMargin;
+                    int row = gap + EditorLayout.rowHeight(choices, inner);
+                    full = room >= photos + row + dp(7);
+                    shortRepeat = room - (full ? photos : 0)
+                            < row + dp(17 + 11) + EditorLayout.rowHeight(repeatLabel, inner);
+                } else {
+                    full = room >= photos + EditorLayout.rowHeight(timerOptions, width);
+                }
+            }
+            if (frequency != null) {
+                repeatLabel.setVisibility(shortRepeat ? GONE : VISIBLE);
+                frequency.setPadding(dp(17), shortRepeat ? 0 : dp(17), dp(17), dp(shortRepeat ? 7 : 11));
+            }
+            if (nextReminder != null && !editorLayout.typing() && s.photos.empty()
+                    && MeasureSpec.getMode(hs) != MeasureSpec.UNSPECIFIED) {
+                // An empty photo strip can move to the existing header shortcut.
+                // Measure through the preview, independently of the previous layout.
+                int width = MeasureSpec.getSize(ws) - page.getPaddingLeft() - page.getPaddingRight();
+                int required = page.getPaddingTop() + dp(6);
+                for (int i=0; i<page.getChildCount(); i++) {
+                    View child=page.getChildAt(i);
+                    if (child!=summary) required+=EditorLayout.rowHeight(child,width);
+                    if (child==nextReminder) break;
+                }
+                full = required <= MeasureSpec.getSize(hs);
+            }
+            EditorLayout.showPhotos(strip, shortcut, full);
+            if (compact) {
+                String selected = "repeat".equals(s.mode)
+                        ? String.format(Locale.ROOT, "提醒时间　%02d:%02d", s.h, s.m)
+                        : "时长　" + duration(s.seconds * 1000L);
+                String label = selected + "   ›";
+                if (!label.contentEquals(summary.getText())) summary.setText(label);
+            }
+            wheels.setVisibility(compact ? GONE : VISIBLE);
+            summary.setVisibility(compact ? VISIBLE : GONE);
+            super.onMeasure(ws, hs);
+        }
+    }
+
     void input(String hint){
         name=new EditText(this);field(name);name.setSingleLine();name.setHint(hint);name.setText(s.name);add(page,name,4);
-        add(page,s.photos.strip(this,s.id==null?null:"r"+s.id,()->{}),4);
+        form.strip=s.photos.strip(this,s.id==null?null:"r"+s.id,form::requestLayout);
+        add(page,form.strip,4);
     }
     void date(LocalDate initial,LocalDate min,Consumer<LocalDate> pick){
         LocalDate d=initial.isBefore(min)?min:initial;
@@ -179,7 +263,18 @@ public final class PlanActivity extends Activity {
         w.setOnValueChangedListener((v,a,b)->set.accept(b));return w;
     }
     LinearLayout well(){
-        LinearLayout v=box(true);v.setGravity(Gravity.CENTER);v.setBackground(new SoftSurface(v,19,true));v.setPadding(dp(7),dp(6),dp(7),dp(6));add(page,v,14);return v;
+        LinearLayout v=box(true);v.setGravity(Gravity.CENTER);v.setBackground(SoftSurface.input(v,19));v.setPadding(dp(7),dp(6),dp(7),dp(6));add(page,v,14);
+        form.wheels=v;
+        form.summary=center("",17,true);
+        form.summary.setTextColor(GREEN);
+        form.summary.setMinHeight(dp(48));
+        form.summary.setVisibility(View.GONE);
+        form.summary.setOnClickListener(button->{
+            getWindow().getInsetsController().hide(WindowInsets.Type.ime());
+            form.scrollTo(0,0);
+        });
+        add(page,form.summary,4);
+        return v;
     }
     String stamp(long at){return Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm"));}
     String day(LocalDate d){return d.equals(LocalDate.now())?"今天":d.format(DateTimeFormatter.ofPattern("yyyy年M月d日"));}
@@ -199,15 +294,20 @@ public final class PlanActivity extends Activity {
         TextView preview=center("",14,false);Runnable refresh=()->{long n=next();preview.setText(n==0?"所选范围内没有提醒时间":"下次提醒　"+stamp(n));};
         LinearLayout clock=well();clock.addView(wheel(23,s.h,"时",v->{s.h=v;refresh.run();}),dp(100),dp(145));
         clock.addView(center(":",31,true));clock.addView(wheel(59,s.m,"分",v->{s.m=v;refresh.run();}),dp(100),dp(145));
-        LinearLayout freq=card();freq.addView(text("重复",16,true));LinearLayout seg=box(true);seg.setBackground(new SoftSurface(seg,16,true));seg.setPadding(dp(5),dp(5),dp(5),dp(5));add(freq,seg,7);
+        LinearLayout freq=form.frequency=card();
+        form.repeatLabel=text("重复",16,true);
+        freq.addView(form.repeatLabel,-1,-2);
+        LinearLayout seg=box(true);
+        form.choices=seg;
+        seg.setBackground(SoftSurface.input(seg,16));seg.setPadding(dp(5),dp(1),dp(5),dp(1));add(freq,seg,7);
         for(int i=0;i<4;i++){int k=i;TextView t=center(new String[]{"每日","每周","每月","每年"}[i],15,k==s.kind);
-            ThemeUi.buttonSize(t,15);t.setMinHeight(dp(40));if(k==s.kind)selected(t);
+            ThemeUi.buttonSize(t,15);t.setMinHeight(dp(48));if(k==s.kind)selectedSegment(t);
             t.setOnClickListener(v->{capture();s.kind=k;render();});flex(seg,t);}
         if(s.kind==1){
             LinearLayout days=box(true);add(freq,days,8);
             for(int i=0;i<7;i++){int bit=1<<i;TextView t=center("一二三四五六日".substring(i,i+1),16,false);
                 if(i>0)days.addView(new Space(this),dp(5),1);
-                ThemeUi.buttonSize(t,15);t.setMinHeight(dp(40));if((s.mask&bit)!=0)selected(t);
+                ThemeUi.buttonSize(t,15);t.setMinHeight(dp(48));if((s.mask&bit)!=0)selectedSegment(t);
                 t.setOnClickListener(v->{capture();s.mask^=bit;render();});flex(days,t);}
         }
         if(s.kind==2)row(freq,"每月日期",s.day==0?"最后一天":s.day+" 日",this::monthDay);
@@ -217,6 +317,7 @@ public final class PlanActivity extends Activity {
         row(dates,"结束日期",s.end==null?"长期有效":day(s.end),()->new ThemeUi.Builder(this).setTitle("结束日期")
             .setItems(new String[]{"长期有效","指定日期"},(d,i)->{capture();if(i==0){s.end=null;render();}
             else date(s.end==null?s.start:s.end,s.start.isAfter(LocalDate.now())?s.start:LocalDate.now(),v->{s.end=v;render();});}).show());
+        form.nextReminder=preview;
         refresh.run();add(page,preview,16);
         if(old!=null){TextView remove=button("删除固定提醒",false,()->new ThemeUi.Builder(this).setTitle("删除固定提醒？").setNegativeButton("取消",null)
             .setPositiveButton("删除",(d,i)->{Utilities.remove(this,old);saved();}).show());remove.setTextColor(RED);add(page,remove,16);}
@@ -237,11 +338,16 @@ public final class PlanActivity extends Activity {
     void selected(TextView t){
         t.setSelected(true);var bg=new android.graphics.drawable.GradientDrawable();bg.setCornerRadius(dp(14));bg.setColor(OLIVE);t.setBackground(bg);t.setTextColor(0xff303923);
     }
+    private void selectedSegment(TextView label){
+        selected(label);
+        label.setBackground(new android.graphics.drawable.InsetDrawable(label.getBackground(),0,dp(4),0,dp(4)));
+        label.setPadding(0,0,0,0);
+    }
     void monthDay(){
         GridLayout grid=new GridLayout(this);grid.setColumnCount(7);int[] choice={s.day};
         for(int i=1;i<=32;i++){
             int n=i%32;TextView v=center(n==0?"每月最后一天":""+n,15,false);
-            var lp=new GridLayout.LayoutParams();lp.columnSpec=GridLayout.spec(GridLayout.UNDEFINED,n==0?7:1,1f);lp.width=0;lp.height=dp(43);
+            var lp=new GridLayout.LayoutParams();lp.columnSpec=GridLayout.spec(GridLayout.UNDEFINED,n==0?7:1,1f);lp.width=0;lp.height=dp(48);
             if(n==s.day)selected(v);grid.addView(v,lp);
             v.setOnClickListener(x->{choice[0]=n;for(int j=0;j<grid.getChildCount();j++){TextView q=(TextView)grid.getChildAt(j);q.setSelected(false);q.setBackground(null);q.setTextColor(INK);}selected(v);});
         }
@@ -249,14 +355,41 @@ public final class PlanActivity extends Activity {
         new ThemeUi.Builder(this).setTitle("每月日期").setView(panel).setNegativeButton("取消",null)
             .setPositiveButton("确定",(d,i)->{capture();s.day=choice[0];render();}).show();
     }
+    private void dateValues(NumberPicker wheel, int count, String unit) {
+        // The selected row can bypass NumberPicker.Formatter on some devices.
+        String[] labels = new String[count];
+        for (int i=0; i<count; i++) labels[i]=(i+1)+" "+unit;
+        wheel.setDisplayedValues(null);
+        wheel.setMaxValue(count);
+        wheel.setDisplayedValues(labels);
+    }
+
+    private NumberPicker dateWheel(int max, int value, String unit) {
+        NumberPicker wheel = new NumberPicker(this);
+        wheel.setMinValue(1);
+        dateValues(wheel,max,unit);
+        wheel.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        wheel.setValue(value);
+        ThemeUi.styleWheel(wheel,unit,dp(25));
+        return wheel;
+    }
     void annual(){
-        LinearLayout p=box(true);p.setGravity(Gravity.CENTER);
-        NumberPicker month=new NumberPicker(this),day=new NumberPicker(this);
-        month.setMinValue(1);month.setMaxValue(12);month.setValue(s.month);month.setFormatter(n->n+" 月");
-        day.setMinValue(1);day.setMaxValue(Month.of(s.month).length(true));day.setValue(s.annualDay);day.setFormatter(n->n+" 日");
-        month.setOnValueChangedListener((v,a,b)->day.setMaxValue(Month.of(b).length(true)));
-        for(NumberPicker w:new NumberPicker[]{month,day}){w.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);w.setTextSize(dp(25));p.addView(w,dp(120),dp(158));}
-        new ThemeUi.Builder(this).setTitle("每年日期").setView(p).setNegativeButton("取消",null)
+        LinearLayout panel=box(false);
+        panel.setPadding(dp(16),dp(8),dp(16),dp(4));
+        LinearLayout p=box(true);
+        p.setGravity(Gravity.CENTER);
+        p.setBackground(SoftSurface.input(p,17));
+        panel.addView(p,-1,-2);
+        NumberPicker month=dateWheel(12,s.month,"月");
+        NumberPicker day=dateWheel(Month.of(s.month).length(true),s.annualDay,"日");
+        month.setOnValueChangedListener((v,a,b)->{
+            int count=Month.of(b).length(true);
+            if(day.getMaxValue()!=count)dateValues(day,count,"日");
+        });
+        for (NumberPicker w : new NumberPicker[]{month,day}) {
+            p.addView(w,new LinearLayout.LayoutParams(0,dp(156),1));
+        }
+        new ThemeUi.Builder(this).setTitle("每年日期").setView(panel).setNegativeButton("取消",null)
             .setPositiveButton("确定",(d,i)->{capture();s.month=month.getValue();s.annualDay=day.getValue();render();}).show();
     }
     void timers(String id){resetState();s.mode="timer";s.id=id;render();}
@@ -265,6 +398,45 @@ public final class PlanActivity extends Activity {
         return String.format(Locale.ROOT,h==0&&sec<86400?"%2$02d:%3$02d":"%1$02d:%2$02d:%3$02d",h,sec/60%60,sec%60);
     }
     String duration(long ms){long days=ms/86400000;return (days==0?"":days+" 天 ")+clock(ms);}
+    /** Give each shortcut its own tap area. Narrow screens wrap instead of overlapping. */
+    private final class MinuteKeys extends ViewGroup {
+        private int columns, gap, rowHeight, contentWidth;
+
+        MinuteKeys(){
+            super(PlanActivity.this);
+            setClipChildren(false);
+        }
+
+        @Override protected void onMeasure(int ws,int hs){
+            int width=MeasureSpec.getSize(ws);
+            int min=dp(48);
+            rowHeight=dp(48);
+            for(int i=0;i<getChildCount();i++){
+                TextView button=(TextView)getChildAt(i);
+                min=Math.max(min,(int)Math.ceil(button.getPaint().measureText(button.getText().toString()))+dp(12));
+                rowHeight=Math.max(rowHeight,button.getLineHeight()+dp(8));
+            }
+            contentWidth=width;
+            columns=width>=6*min+5*dp(4)?6:width>=3*min+2*dp(4)?3:2;
+            gap=Math.min(dp(8),Math.max(0,(width-columns*min)/(columns-1)));
+            int childHeight=MeasureSpec.makeMeasureSpec(rowHeight,MeasureSpec.EXACTLY);
+            for(int i=0;i<getChildCount();i++){
+                int col=i%columns;
+                getChildAt(i).measure(MeasureSpec.makeMeasureSpec(edge(col+1)-edge(col)-gap,MeasureSpec.EXACTLY),childHeight);
+            }
+            int rows=(getChildCount()+columns-1)/columns;
+            setMeasuredDimension(width,resolveSize(rowHeight*rows+dp(6)*(rows-1),hs));
+        }
+        private int edge(int col){return (contentWidth+gap)*col/columns;}
+        @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
+            for(int i=0;i<getChildCount();i++){
+                View child=getChildAt(i);
+                int x=edge(i%columns),y=(i/columns)*(rowHeight+dp(6));
+                child.layout(x,y,x+child.getMeasuredWidth(),y+rowHeight);
+            }
+        }
+    }
+
     void timerForm(){
         input("计时名称（选填）");
         if(s.target>0)s.seconds=Math.max(0,(s.target-System.currentTimeMillis()+999)/1000);
@@ -290,7 +462,8 @@ public final class PlanActivity extends Activity {
                 boolean on=s.target==0&&s.seconds==60L*presets[i];
                 if(key.getBackground()!=null&&key.isSelected()==on)continue;
                 key.setSelected(on);
-                ThemeUi.button(key,on,12,43);
+                ThemeUi.button(key,on,12,48);
+                key.setBackground(new android.graphics.drawable.InsetDrawable(key.getBackground(),0,dp(2),0,dp(3)));
                 key.setPadding(0,0,0,0);
             }
         };
@@ -303,13 +476,17 @@ public final class PlanActivity extends Activity {
             });
             col.addView(w,-1,dp(144));flex(wheels,col);
         }
-        add(page,end,3);
+        LinearLayout options=box(false);
+        form.timerOptions=options;
+        add(page,options,0);
+        add(options,end,3);
         end.setOnClickListener(v->{capture();chooseTarget(s.target>0?s.target:System.currentTimeMillis()+s.seconds*1000,t->{s.target=t;render();});});
-        add(page,text("快捷时间 · 分钟",15,true),10);LinearLayout quick=box(true);add(page,quick,10);
+        add(options,text("快捷时间 · 分钟",15,true),16);
+        MinuteKeys quick=new MinuteKeys();add(options,quick,10);
         for(int i=0;i<presets.length;i++){
             int m=presets[i];
             TextView b=shortcuts[i]=center(""+m,16,true);
-            b.setOnClickListener(v->{capture();s.target=0;s.seconds=m*60L;render();});if(m!=1)quick.addView(new Space(this),dp(8),1);flex(quick,b);
+            b.setOnClickListener(v->{capture();s.target=0;s.seconds=m*60L;render();});quick.addView(b);
         }
         update.run();
         TextView start=button("开始计时",true,()->{
@@ -318,7 +495,7 @@ public final class PlanActivity extends Activity {
             Timers.Timer t=Timers.start(this,UUID.randomUUID().toString(),s.name.isBlank()?"倒计时":s.name.strip(),left,left,s.target>0);
             if(!s.photos.ready(this)||!s.photos.save(this,"c"+t.id()))return;
             Reminders.warnIfUnavailable(this,Reminders.CHANNEL);
-            Timers.put(this,t);Timers.remember(this,t);Timers.schedule(this,t);timers(t.id());
+            Timers.put(this,t);CloudSync.changed(this);Timers.remember(this,t);Timers.schedule(this,t);timers(t.id());
         });
         voiceInput.addActions(root,"TIMER",start,20,10,this::fillVoice);
         SharedPreferences recent=getSharedPreferences("recentTimers",0);LinearLayout entries=null;
@@ -326,7 +503,9 @@ public final class PlanActivity extends Activity {
             String raw=recent.getString(""+i,null);if(raw==null)continue;
             var a=new org.json.JSONArray(raw);String label=a.getString(0);long ms=a.getLong(1);
             if(entries==null){add(page,text("最近使用",16,true),24);entries=card();}
-            row(entries,label,duration(ms),()->{s.name=label;s.seconds=(ms+999)/1000;s.target=0;render();});
+            row(entries,label,duration(ms),()->leaveForm(()->{
+                resetState();s.mode="newTimer";s.name=label;s.seconds=(ms+999)/1000;render();
+            }));
         }catch(org.json.JSONException ignored){}
     }
     void chooseTarget(long at,Consumer<Long> callback){
@@ -337,9 +516,9 @@ public final class PlanActivity extends Activity {
     void toggle(Timers.Timer t){
         if(t.ringing()||t.left(this)==0)return;
         if(t.fixed()){
-            chooseTarget(t.wall(),at->{long left=at-System.currentTimeMillis();Timers.Timer n=Timers.start(this,t.id(),t.name(),left,left,true);Timers.put(this,n);Timers.schedule(this,n);render();});return;
+            chooseTarget(t.wall(),at->{long left=at-System.currentTimeMillis();Timers.Timer n=Timers.start(this,t.id(),t.name(),left,left,true);Timers.put(this,n);CloudSync.changed(this);Timers.schedule(this,n);render();});return;
         }
-        Timers.Timer n=t.pause(this);Timers.put(this,n);Timers.schedule(this,n);render();
+        Timers.Timer n=t.pause(this);Timers.put(this,n);CloudSync.changed(this);Timers.schedule(this,n);render();
     }
     void timerList(List<Timers.Timer> list){
         runningTimer=list.stream().anyMatch(t->!t.ringing() && t.paused()==0);
@@ -392,7 +571,7 @@ public final class PlanActivity extends Activity {
             flex(actions,button(focus.ringing()?"停止":"取消计时",false,()->{Timers.finish(this,focus.id(),false);timers(null);}));
             actions.addView(new Space(this),dp(15),1);
             TextView primary=button(focus.ringing()?"再来一次":focus.fixed()?"调整日期":focus.paused()>0?"继续":"暂停",true,()->{
-                if(focus.ringing()){Timers.finish(this,focus.id(),true);render();}else toggle(focus);
+                if(focus.ringing()){timers(Timers.finish(this,focus.id(),true));}else toggle(focus);
             });
             if(!focus.ringing())ThemeUi.buttonIcon(primary,focus.fixed()?R.drawable.ic_nav_daily:
                     focus.paused()>0?R.drawable.timer_play:R.drawable.timer_pause);
@@ -409,7 +588,7 @@ public final class PlanActivity extends Activity {
                 }
 
                 LinearLayout line=box(true);
-                line.setMinimumHeight(dp(44));
+                line.setMinimumHeight(dp(48));
                 TextView title=text(t.name()+PhotoStore.badge(this,"c"+t.id()),15,false);
                 title.setSingleLine();title.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 title.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.home_clock,0,0,0);

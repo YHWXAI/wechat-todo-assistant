@@ -1,7 +1,6 @@
 package com.wechattodo.assistant;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -51,6 +50,8 @@ final class UpdateController {
             checkedOnStart = true;
             if (install.getVisibility() != View.VISIBLE) {
                 check(false);
+            } else {
+                downloadView.showMessage("新版已下载，可直接安装");
             }
         }
     }
@@ -62,11 +63,11 @@ final class UpdateController {
             try {
                 AppUpdates.Release release = AppUpdates.latest();
                 if (release == null) {
-                    finish("当前已经是最新发布版本。", false);
+                    finish("暂无新版本", false);
                     return;
                 }
                 if (!download) {
-                    finish("发现新版 " + release.version() + "。点击「检查并下载更新」继续。", false);
+                    finish("发现新版本 " + release.version(), false);
                     return;
                 }
                 activity.runOnUiThread(() -> {
@@ -79,11 +80,13 @@ final class UpdateController {
                         downloadView.showDownloaded(bytes, release.size());
                     }
                 }));
-                finish("新版安装包已下载并通过签名校验。", true);
+                finish("新版已下载，签名验证通过", true);
             } catch (AppUpdates.UpdateFailure failure) {
                 finish(failure.getMessage(), false);
-            } catch (IOException | JSONException | GeneralSecurityException | PackageManager.NameNotFoundException failure) {
-                finish("无法连接更新地址。请检查网络后重试。", false);
+            } catch (IOException failure) {
+                finish("连接失败，请检查网络后重试", false);
+            } catch (JSONException | GeneralSecurityException | PackageManager.NameNotFoundException failure) {
+                finish("更新信息校验失败，请稍后重试", false);
             }
         }, "app-update").start();
     }
@@ -107,19 +110,20 @@ final class UpdateController {
     private void launchInstaller() {
         if (!UpdateApkProvider.updateFile(activity).isFile()) {
             install.setVisibility(View.GONE);
+            downloadView.showMessage("安装包已清理，请重新下载");
             return;
         }
         if (!activity.getPackageManager().canRequestPackageInstalls()) {
-            new AlertDialog.Builder(activity)
+            new ThemeUi.Builder(activity)
                     .setTitle("允许安装此来源的更新")
-                    .setMessage("首次在应用内安装更新，需要在安卓设置里授权。返回后由系统安装界面确认覆盖安装。")
+                    .setMessage("请允许刺猬待办安装应用，返回后再确认更新。")
                     .setNegativeButton("稍后", null)
                     .setPositiveButton("打开设置", (dialog, which) -> {
                         try {
                             activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                     Uri.parse("package:" + activity.getPackageName())));
                             waitingForPermission = true;
-                        } catch (ActivityNotFoundException unavailable) {
+                        } catch (ActivityNotFoundException | SecurityException unavailable) {
                             toast("无法打开安装权限设置。");
                         }
                     }).show();

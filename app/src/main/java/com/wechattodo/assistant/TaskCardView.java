@@ -160,9 +160,9 @@ final class TaskCardView extends SwipeCardLayout {
 
         actions = new LinearLayout(context);
         actions.setClipChildren(false);
-        addCardAction(R.string.task_card_delete, delete, OVERDUE, true, 0);
+        addCardAction(R.string.task_card_complete, complete, ACTIVE, !task.done(), 0);
         addCardAction(R.string.task_card_postpone, postpone, ACTIVE, !task.done(), 8);
-        addCardAction(R.string.task_card_complete, complete, ACTIVE, !task.done(), 8);
+        addCardAction(R.string.task_card_delete, delete, OVERDUE, true, 8);
         LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         actionParams.topMargin = dp(8);
         content.addView(actions, actionParams);
@@ -252,7 +252,6 @@ final class TaskCardView extends SwipeCardLayout {
         ThemeUi.button(button,label==R.string.task_card_complete);
         if(color==OVERDUE) button.setTextColor(color);
         button.setEnabled(enabled);
-        if (!enabled) button.setAlpha(0.45f);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1);
         params.setMarginStart(dp(spacing));
         actions.addView(button, params);

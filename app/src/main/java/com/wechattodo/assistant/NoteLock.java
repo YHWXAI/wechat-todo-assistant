@@ -55,7 +55,7 @@ final class NoteLock {
         EditText input=new EditText(a);input.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(4)});input.setHint("4 位数字");input.setGravity(17);
         AlertDialog d=new ThemeUi.Builder(a).setTitle(!setup?"输入笔记密码":first==null?"设置笔记密码":"再次输入密码")
-          .setView(input).setNegativeButton("取消",(x,i)->a.finish()).setPositiveButton("确定",null).setOnCancelListener(x->a.finish()).create();
+          .setView(ThemeUi.dialogField(input)).setNegativeButton("取消",(x,i)->a.finish()).setPositiveButton("确定",null).setOnCancelListener(x->a.finish()).create();
         d.show();ThemeUi.style(d);
         d.getButton(-1).setOnClickListener(v->{
             String p=input.getText().toString();

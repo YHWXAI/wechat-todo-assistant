@@ -84,7 +84,7 @@ public final class SuggestionActivity extends Activity {
         add(values,date,0);add(values,clock,4);
         time.addView(values,new LinearLayout.LayoutParams(0,-2,1));
         time.addView(text("›",28,GREEN,false));
-        tap(time,0xffe4f3ec,this::pick);time.setBackground(new SoftSurface(time,16,true));add(card,time,20);
+        tap(time,0xffe4f3ec,this::pick);time.setBackground(SoftSurface.input(time,16));add(card,time,20);
         LinearLayout actions=box(LinearLayout.HORIZONTAL);actions.setClipChildren(false);
         actions.addView(button("忽略",INK,0xfff0f5f3,()->{Suggestions.finish(this,id);finish();}),
                 new LinearLayout.LayoutParams(0,-2,1));
@@ -132,7 +132,7 @@ public final class SuggestionActivity extends Activity {
     private void editTitle(){
         EditText input=new EditText(this);input.setText(title);input.setSelection(title.length());
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(ManualTaskDialog.MAX_BODY_LENGTH)});
-        FrameLayout holder=new FrameLayout(this);holder.setPadding(dp(22),dp(8),dp(22),0);holder.addView(input);
+        FrameLayout holder=ThemeUi.dialogField(input);
         AlertDialog d=new ThemeUi.Builder(this).setTitle("修改待办内容").setView(holder)
                 .setNegativeButton("取消",null).setPositiveButton("确定",null).show();
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{

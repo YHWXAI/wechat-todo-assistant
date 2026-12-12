@@ -135,7 +135,7 @@ final class ManualTaskDialog {
         add(fields,label,14);
         RadioGroup group=new RadioGroup(activity);
         group.setOrientation(LinearLayout.HORIZONTAL);
-        group.setBackground(new SoftSurface(group,16,true));
+        group.setBackground(SoftSurface.input(group,16));
         group.setPadding(dp(5),dp(5),dp(5),dp(5));
         for(String name:new String[]{activity.getString(R.string.manual_category_auto),"日常","工作"}){
             RadioButton option=new RadioButton(activity);
@@ -144,13 +144,13 @@ final class ManualTaskDialog {
             option.setText(name);
             option.setTextSize(14);
             option.setOnCheckedChangeListener((b,on)->{
-                if(on)ThemeUi.button(b,true,12,39);
+                if(on)ThemeUi.button(b,true,12,48);
                 else {b.setBackground(null);b.setElevation(0);b.setTextColor(ThemeUi.INK);}
                 b.setPadding(0,0,0,0);
             });
             option.setGravity(Gravity.CENTER);
             option.setPadding(0,0,0,0);
-            group.addView(option,new RadioGroup.LayoutParams(0,dp(44),1));
+            group.addView(option,new RadioGroup.LayoutParams(0,dp(48),1));
         }
         group.check(group.getChildAt(preferred==TaskCategory.DAILY?1:preferred==TaskCategory.WORK?2:0).getId());
         add(fields,group,5);

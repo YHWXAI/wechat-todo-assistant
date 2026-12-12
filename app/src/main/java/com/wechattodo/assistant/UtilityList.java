@@ -12,11 +12,11 @@ import java.util.*;
 import static com.wechattodo.assistant.Utilities.Item;
 
 final class UtilityList {
-    private final Activity activity;
+    private final MainActivity activity;
     private final boolean repeat;
     private final LinearLayout list;
 
-    UtilityList(Activity activity,boolean repeat,LinearLayout list){
+    UtilityList(MainActivity activity,boolean repeat,LinearLayout list){
         this.activity=activity;
         this.repeat=repeat;
         this.list=list;
@@ -49,19 +49,14 @@ final class UtilityList {
         for(int j=0;j<7;j++)if((mask&(1<<j))!=0)s.add("周"+"一二三四五六日".charAt(j));
         return s.toString();
     }
-    int render(){
-        List<Item> items=Utilities.list(activity,repeat);
+    int render(List<Item> items){
         if(!repeat){
-            if(!activity.getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(new ComponentName(activity,WeChatListener.class)))
-                stack(list,button("开启通知读取",true,()->activity.startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))),14);
+            if(!PermissionGuide.listenerGranted(activity))
+                stack(list,button("开启通知读取",true,()->activity.openSettings(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))),14);
         }else if(!Reminders.canNotify(activity)){
-            stack(list,button("开启提醒通知",true,()->activity.startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,activity.getPackageName()))),14);
+            stack(list,button("开启到期提醒",true,()->activity.openNotificationSettings(Reminders.CHANNEL)),14);
         }else if(!activity.getSystemService(AlarmManager.class).canScheduleExactAlarms()){
-            stack(list,button("允许准时提醒，避免延迟",false,()->activity.startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:"+activity.getPackageName())))),0);
-        }
-        if(items.isEmpty()){
-            TextView empty=text(repeat?"暂无固定提醒":"暂无待取快递",14,false);
-            stack(list,empty,14);
+            stack(list,button("开启准时提醒",false,()->activity.openSettings(new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:"+activity.getPackageName())))),14);
         }
         for(Item i:items){
             LinearLayout card=box(true);card.setBackground(new SoftSurface(card,21,false));card.setPadding(dp(18),dp(14),dp(18),dp(16));
@@ -75,7 +70,7 @@ final class UtilityList {
             TextView title=text(repeat?i.detail():i.title(),28,true);flex(top,title);
             if(repeat){
                 Switch toggle=new Switch(activity);toggle.setChecked(i.enabled());toggle.setContentDescription("开启"+i.title());
-                toggle.setMinHeight(dp(48));toggle.setTrackTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{ThemeUi.OLIVE,0xffbdc5bf}));
+                ThemeUi.styleSwitch(toggle);
                 toggle.setOnCheckedChangeListener((v,on)->save(i.advance(on,System.currentTimeMillis())));top.addView(toggle);
             }else top.addView(button("复制取件码",false,()->{
                 android.content.ClipData data=android.content.ClipData.newPlainText("取件码",i.title());

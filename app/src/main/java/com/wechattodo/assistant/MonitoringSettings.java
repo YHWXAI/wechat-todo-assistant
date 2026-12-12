@@ -13,9 +13,11 @@ import com.wechattodo.assistant.MonitoringRules.App;
 import com.wechattodo.assistant.MonitoringRules.Conversation;
 
 final class MonitoringSettings {
+    private final Context context;
     private final SharedPreferences preferences;
 
     MonitoringSettings(Context context) {
+        this.context = context.getApplicationContext();
         preferences = context.getSharedPreferences("message_monitoring", Context.MODE_PRIVATE);
     }
 
@@ -42,6 +44,7 @@ final class MonitoringSettings {
         }
         if (updated != null) values.add(encode(updated));
         preferences.edit().putStringSet(key(app), values).apply();
+        CloudSync.changed(context);
     }
 
     private static String encode(Conversation entry) {
@@ -49,7 +52,7 @@ final class MonitoringSettings {
                 + (entry.sharedAlias() ? "shared" : "unique") + "\n" + String.join("\n", entry.aliases());
     }
 
-    private static String key(App app) {
+    static String key(App app) {
         return "conversations." + app.name();
     }
 }

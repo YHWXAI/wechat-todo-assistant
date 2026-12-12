@@ -62,13 +62,24 @@ final class CloudApi {
                 StandardCharsets.UTF_8));
     }
 
-    static void uploadPhoto(String token, String id, byte[] data) throws IOException {
-        if (data.length > MAX_PHOTO) throw new IOException("图片太大，暂未同步");
-        exchange("PUT", "/v1/photos/" + id, token, "image/webp", data, 1024);
-    }
+    // One immutable generation for an entire transfer, including attachment retries.
+    record Backup(String token, long epoch) {
+        JSONObject records(long after) throws Exception {
+            return json("GET", "/v1/records?epoch=" + epoch + "&after=" + after, token, null);
+        }
 
-    static byte[] downloadPhoto(String token, String id) throws IOException {
-        return exchange("GET", "/v1/photos/" + id, token, null, null, MAX_PHOTO);
+        JSONObject put(String id, JSONObject data) throws Exception {
+            return json("PUT", "/v1/records/" + id + "?epoch=" + epoch, token, data);
+        }
+
+        void uploadPhoto(String id, byte[] data) throws IOException {
+            if (data.length > MAX_PHOTO) throw new IOException("图片太大，暂未同步");
+            exchange("PUT", "/v1/photos/" + id + "?epoch=" + epoch, token, "image/webp", data, 1024);
+        }
+
+        byte[] downloadPhoto(String id) throws IOException {
+            return exchange("GET", "/v1/photos/" + id + "?epoch=" + epoch, token, null, null, MAX_PHOTO);
+        }
     }
 
     private static byte[] exchange(String method, String path, String token, String type, byte[] body, int limit)
