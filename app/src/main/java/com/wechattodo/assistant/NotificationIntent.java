@@ -562,6 +562,13 @@ final class NotificationIntent {
                 }
                 continue;
             }
+            // Resolve ownership on both sides of a leading period. Otherwise a
+            // configured time could turn the sender's plan into the recipient's task.
+            if (SuggestionPolicy.namesPeriod(text) && BREAK.split(text).length == 1) {
+                String action = SuggestionPolicy.afterPeriod(text);
+                if (OTHER_OWNER.matcher(text).lookingAt() || OTHER_OWNER.matcher(action).lookingAt()
+                        || action.matches("^我(?:顺便|顺路|帮你|替你).*")) continue;
+            }
             // Keep the condition, purpose or named object that clause extraction can discard.
             if (frame.kind != Kind.LIVE && !EXAMPLE.matcher(text).find() && !QUOTE.matcher(text).find()
                     && SuggestionPolicy.wholeRequest(text)) {
@@ -572,7 +579,14 @@ final class NotificationIntent {
             if (text.matches("^(?:如果|假如|要是).+[,，].*") && !text.matches("^(?:如果|要是)(?:方便|可以|不忙|有空|不介意).*")) continue;
             List<Candidate> planned = plannedActions(text, group, frame);
             if (planned != null) result.addAll(planned);
-            else result.addAll(candidates(direct, text, read(direct, text, prior)));
+            else {
+                boolean single = !BREAK.matcher(text.replaceFirst("[。!]+$", "")).find();
+                String wording = single ? SuggestionPolicy.assignmentWording(text) : text;
+                var recognized = candidates(direct, wording, read(direct, wording, prior));
+                if (!wording.equals(text) && recognized.size() == 1) {
+                    result.add(new Candidate(text, text, new TaskRules.Match(text, ""), recognized.get(0).reference()));
+                } else result.addAll(recognized);
+            }
         }
         return result;
     }
@@ -601,6 +615,19 @@ final class NotificationIntent {
                 .replace("没定下来的", "").replaceAll("(?:告诉我|问问).{0,20}(?:有没有办成|好了没)", "反馈结果");
         if (UNCERTAIN.matcher(conditions).find() || UNSET.matcher(conditions).find() || SUBORDINATE.matcher(conditions).find()
                 || conditions.matches(".*(?:说过|你说|原计划|计划中|暂时不|别再|先别|到时候再说|不用管|打个比方|假装|要是|可能|好像|不确定|还没决定).*")) return null;
+        // A meeting clock is background. Keep a second request's own period,
+        // inheriting only the day, as with "明早取件，下午发资料".
+        if (parts.size() == 2 && !text.contains("?")) {
+            ActionPart first = parts.get(0), second = parts.get(1);
+            String day = TaskRules.leadingDay(first.text);
+            if (!day.isEmpty() && periodRequest(second) && !TaskRules.hasDate(second.text)) {
+                String next = day + second.text;
+                var later = new Candidate(second.text, next, new TaskRules.Match(next, ""), 0);
+                if (first.background) return List.of(new Candidate(text, text, later.match(), 0));
+                if (periodRequest(first)) return List.of(
+                        new Candidate(first.text, first.text, new TaskRules.Match(first.text, ""), 0), later);
+            }
+        }
         boolean polite = POLITE.matcher(text).find();
         List<Candidate> planned = new ArrayList<>();
         for (ActionPart part : parts) {
@@ -631,6 +658,12 @@ final class NotificationIntent {
             return List.of(new Candidate(text, text, new TaskRules.Match(text, ""), 0));
         }
         return null;
+    }
+
+    private static boolean periodRequest(ActionPart part) {
+        return part.owner == Responsibility.RECIPIENT && SuggestionPolicy.namesPeriod(part.text)
+                && CONCRETE.matcher(part.text).find() && !OTHER_OWNER.matcher(part.text).find()
+                && !part.text.matches(".*(?:我来|我去|我自己|改由|由他|由她|让他|让她|别去|别发|别交|别拿).*");
     }
 
     record Candidate(String original, String text, TaskRules.Match match, long reference) {}

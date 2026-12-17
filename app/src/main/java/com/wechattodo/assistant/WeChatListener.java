@@ -391,9 +391,10 @@ public final class WeChatListener extends NotificationListenerService {
                 taskText = cleaned;
             }
             long reference = item.reference() > 0 ? item.reference() : received;
+            var times = Suggestions.prefs(this);
             var plan = SuggestionPolicy.decide(taskText, item.match(),
                     Instant.ofEpochMilli(reference).atZone(ZoneId.systemDefault()), System.currentTimeMillis(),
-                    slot -> Suggestions.time(this,slot));
+                    slot -> Suggestions.time(times,slot), slot -> Suggestions.confirmed(times,slot));
             if (plan.mode() == SuggestionPolicy.Mode.AUTO) {
                 changed |= save(app, source, sender, original, taskText, plan.due(), received, messageTime);
             } else if (plan.mode() == SuggestionPolicy.Mode.OFFER) {

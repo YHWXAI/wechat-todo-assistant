@@ -1,6 +1,13 @@
 package com.wechattodo.assistant;
 public class ReminderPolicyCheck {
     public static void main(String[] args){
+        int[] calls = {0};
+        Runnable post = () -> calls[0]++;
+        assert ReminderPolicy.deliver(false, post) == ReminderPolicy.Delivery.BLOCKED;
+        assert calls[0] == 0;
+        assert ReminderPolicy.deliver(true, () -> {throw new IllegalStateException();}) == ReminderPolicy.Delivery.RETRY;
+        assert ReminderPolicy.deliver(true, post) == ReminderPolicy.Delivery.POSTED;
+        assert calls[0] == 1;
         long now=2_000_000;
         assert ReminderPolicy.retry(now-900000,now);
         assert !ReminderPolicy.retry(now-900001,now);

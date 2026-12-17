@@ -11,12 +11,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
 import android.provider.Settings;
+import com.wechattodo.assistant.ReminderPolicy.Delivery;
 
 public final class Reminders extends BroadcastReceiver {
     static final String CHANNEL = "task_due";
     private static final String FIRE = "com.wechattodo.assistant.REMIND";
 
-    static final String TEST="com.wechattodo.assistant.TEST";
     static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("alarm_state",0);}
     static void channels(Context c){
         var settings = prefs(c);
@@ -89,48 +89,46 @@ public final class Reminders extends BroadcastReceiver {
         if (missing > 0) return new Issue(missing + " 个提醒时间暂未登记", Destination.NONE, null);
         return new Issue("", Destination.NONE, null);
     }
-    static boolean post(Context c, String channel, Runnable send) {
-        if (!allowed(c, channel)) return false;
-        try {
-            send.run();
-            return true;
-        } catch (RuntimeException error) {
-            return false;
-        }
+    static Delivery post(Context c, Runnable send) {
+        NotificationManager manager = c.getSystemService(NotificationManager.class);
+        if (!manager.areNotificationsEnabled()) return Delivery.BLOCKED;
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
+        if (channel == null) return Delivery.RETRY;
+        return ReminderPolicy.deliver(channel.getImportance() != NotificationManager.IMPORTANCE_NONE, send);
     }
     static PendingIntent alarm(Context c,long time){
         Intent i=new Intent(c,Reminders.class).setAction(FIRE);
         if(time!=0)i.setData(android.net.Uri.parse("hedgehog://due/"+time));
         return PendingIntent.getBroadcast(c,0,i,PendingIntent.FLAG_IMMUTABLE);
     }
-    static void register(Context c,long at,PendingIntent p){
-        AlarmManager a=c.getSystemService(AlarmManager.class);
-        if(a.canScheduleExactAlarms())try{a.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,p);return;}catch(SecurityException ignored){}
-        a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,p);
-    }
-    private static final long NEAR_DEADLINE_MS = 15 * 60_000L;
-
-    private static boolean xiaomiIdle(Context c) {
-        return PhoneGuide.current().name().equals("小米")
-                && c.getSystemService(android.os.PowerManager.class).isDeviceIdleMode();
+    private static PendingIntent openApp(Context c) {
+        Intent open = new Intent(c, MainActivity.class).setAction(Intent.ACTION_MAIN)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(c, 42, open, PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private static boolean registerDue(Context c, long due, PendingIntent operation, boolean useAlarmClock) {
-        AlarmManager alarms = c.getSystemService(AlarmManager.class);
-        if (useAlarmClock && alarms.canScheduleExactAlarms()) {
-            // HyperOS can align ordinary exact alarms to an earlier or later wakeup while idle.
-            Intent open = new Intent(c, MainActivity.class).setAction(Intent.ACTION_MAIN)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent show = PendingIntent.getActivity(c, 42, open, PendingIntent.FLAG_IMMUTABLE);
+    // Use one registration per operation. Fall back only if the preferred call fails.
+    static boolean register(AlarmManager alarms, long at, PendingIntent operation, PendingIntent show, boolean exact) {
+        if (exact) {
             try {
-                alarms.setAlarmClock(new AlarmManager.AlarmClockInfo(due, show), operation);
+                alarms.setAlarmClock(new AlarmManager.AlarmClockInfo(at, show), operation);
                 return true;
             } catch (IllegalStateException | SecurityException unavailable) {
-                // Permission or system capacity can change between the check and registration.
+                // Access may have changed since the check.
+            }
+            try {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, operation);
+                return true;
+            } catch (IllegalStateException | SecurityException unavailable) {
+                // Fall through to the inexact API.
             }
         }
-        register(c, due, operation);
-        return false;
+        try {
+            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, operation);
+            return true;
+        } catch (IllegalStateException | SecurityException unavailable) {
+            return false;
+        }
     }
 
     private static synchronized void rearmEarly(Context c, long due) {
@@ -138,40 +136,19 @@ public final class Reminders extends BroadcastReceiver {
         var state = prefs(c);
         String slot = Long.toString(due);
         if (!state.getStringSet("slots", java.util.Set.of()).contains(slot)) return;
-        long remaining = due - System.currentTimeMillis();
-        if (remaining <= 0) {
+        if (due <= System.currentTimeMillis()) {
             scheduleNext(c);
             return;
         }
-
-        try {
-            var clockSlots = new java.util.HashSet<>(state.getStringSet("clockSlots", java.util.Set.of()));
-            boolean useClock = clockSlots.contains(slot) || (remaining <= NEAR_DEADLINE_MS && xiaomiIdle(c));
-            if (registerDue(c, due, alarm(c, due), useClock)) clockSlots.add(slot);
-            else clockSlots.remove(slot);
-            state.edit().putStringSet("clockSlots", clockSlots).apply();
-        } catch (IllegalStateException | SecurityException unavailable) {
+        AlarmManager alarms = c.getSystemService(AlarmManager.class);
+        if (!register(alarms, due, alarm(c, due), openApp(c), alarms.canScheduleExactAlarms())) {
             reconcile(c, true);
         }
     }
 
-    static void test(Context c){
-        long at=System.currentTimeMillis()+10000;
-        Intent i=new Intent(c,Reminders.class).setAction(TEST).setData(android.net.Uri.parse("hedgehog://test/"+CHANNEL));
-        register(c,at,PendingIntent.getBroadcast(c,9,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));
-    }
     @Override public void onReceive(Context c,Intent i){
-        String action=i.getAction();channels(c);
+        String action=i.getAction();
         if(Timers.ACTION.equals(action)){Timers.receive(c,i);return;}
-        if(TEST.equals(action)){
-            String id=CHANNEL;
-            String name=c.getSystemService(NotificationManager.class).getNotificationChannel(id).getName().toString();
-            // Exercise the real channel once without starting a looping timer or creating a task.
-            post(c,id,()->c.getSystemService(NotificationManager.class).notify(id,787,
-                new Notification.Builder(c,id).setSmallIcon(R.drawable.ic_reminder).setContentTitle(name+" · 测试")
-                .setContentText("请核对声音、振动和通知显示").setAutoCancel(true).build()));
-            TaskStore.signalChange(c);return;
-        }
         if(Intent.ACTION_TIMEZONE_CHANGED.equals(action)||Intent.ACTION_TIME_CHANGED.equals(action))Utilities.resetTimes(c);
         if(Intent.ACTION_BOOT_COMPLETED.equals(action)||Intent.ACTION_MY_PACKAGE_REPLACED.equals(action))Suggestions.restore(c);
         // Re-arm only a slot delivered early. System changes still rebuild the schedule.
@@ -203,6 +180,25 @@ public final class Reminders extends BroadcastReceiver {
         TaskStore store=TaskStore.get(c);
         java.util.Map<Utilities.Item,Utilities.Item> due=new java.util.LinkedHashMap<>();
         java.util.TreeSet<Long> times=new java.util.TreeSet<>();
+        var state = prefs(c);
+        boolean changed = false;
+        // Older versions left explicitly blocked items in the queue. Consume only that exact occurrence.
+        var previousBlocked = state.getStringSet("blockedTasks", java.util.Set.of());
+        for (var t : store.pendingReminders()) {
+            if (t.due() > now) {
+                times.add(t.due());
+                continue;
+            }
+            TaskStore.Task current = store.pendingAt(t.id(), t.due());
+            if (current == null) continue;
+            if (previousBlocked.contains(t.id() + ":" + t.due())
+                    || post(c, () -> show(c, current)) != Delivery.RETRY) {
+                // Only retire the notification. The overdue task remains unfinished.
+                changed |= store.markReminded(current);
+            }
+        }
+        if (state.contains("blockedTasks")) state.edit().remove("blockedTasks").apply();
+
         for(Utilities.Item i:Utilities.list(c,true)){
             long pending=Utilities.prefs(c).getLong("pending:"+i.id(),0);
             if(pending>0 && now-pending>15*60_000L){
@@ -211,7 +207,7 @@ public final class Reminders extends BroadcastReceiver {
                     if(Utilities.prefs(c).getLong(key,0)==pending)Utilities.prefs(c).edit().remove(key).apply();
                 }
             }
-            if(ReminderPolicy.retry(pending,now) && allowed(c,CHANNEL))
+            if(ReminderPolicy.retry(pending,now))
                 due.put(new Utilities.Item(i.id(),i.title(),i.detail(),i.days(),true,pending,i.origin()),i);
             if(!i.enabled())continue;
             Utilities.Item current=i;
@@ -225,66 +221,40 @@ public final class Reminders extends BroadcastReceiver {
                 times.add(at);at=rule.next(at,java.time.ZoneId.systemDefault(),java.time.LocalTime.parse(i.detail()));
             }
         }
-        var tasks=store.pendingReminders();
-        for(var t:tasks)if(t.due()>now)times.add(t.due());
+        due.forEach((item, nextItem) -> {
+            synchronized (Utilities.class) {
+                String key="pending:"+item.id();
+                if (Utilities.current(c,nextItem) && Utilities.prefs(c).getLong(key,0)==item.at()
+                        && post(c, () -> Utilities.notifyDue(c, item)) != Delivery.RETRY)
+                    Utilities.prefs(c).edit().remove(key).apply();
+            }
+        });
+
         AlarmManager a=c.getSystemService(AlarmManager.class);
-        var state=prefs(c);var old=state.getStringSet("slots",java.util.Set.of());
+        var old=state.getStringSet("slots",java.util.Set.of());
         java.util.Set<String> next=new java.util.LinkedHashSet<>();
         // One wakeup per distinct timestamp. Bound the queue and refill on delivery.
         for(long at:times){if(next.size()==400)break;next.add(Long.toString(at));}
         if(force)a.cancel(alarm(c,0));
         for(String key:old)if(!next.contains(key))a.cancel(alarm(c,Long.parseLong(key)));
         boolean exact=a.canScheduleExactAlarms();
-        // A system alarm clock can briefly take HyperOS out of Doze. Keep using it for
-        // nearby deadlines until the current batch finishes, including messages arriving then.
-        var clockSlots = new java.util.HashSet<>(state.getStringSet("clockSlots", java.util.Set.of()));
-        clockSlots.retainAll(next);
-        boolean nearAlarmClock = exact && (xiaomiIdle(c) || !clockSlots.isEmpty());
-        for(var it=next.iterator();it.hasNext();){
-            String key=it.next();
-            if(!force&&old.contains(key)&&state.getBoolean("exact",false)==exact)continue;
-            try {
-                long at = Long.parseLong(key);
-                boolean useClock = clockSlots.contains(key) || (nearAlarmClock && at - now <= NEAR_DEADLINE_MS);
-                if (registerDue(c, at, alarm(c, at), useClock)) clockSlots.add(key);
-                else clockSlots.remove(key);
-            }
-            catch(IllegalStateException | SecurityException e){it.remove();}
+        boolean rebuild = force || state.getBoolean("exact", false) != exact;
+        PendingIntent showIntent = null;
+        for (var it = next.iterator(); it.hasNext();) {
+            String key = it.next();
+            if (!rebuild && old.contains(key)) continue;
+            if (showIntent == null) showIntent = openApp(c);
+            long at = Long.parseLong(key);
+            if (!register(a, at, alarm(c, at), showIntent, exact)) it.remove();
         }
-        clockSlots.retainAll(next);
         state.edit().putInt("unregistered", times.size()-next.size()).putStringSet("slots", next)
-                .putStringSet("clockSlots", clockSlots).putBoolean("exact", exact).apply();
+                .remove("clockSlots").putBoolean("exact", exact).apply();
         cold.set(false);
-        if(force)for(var t:Timers.list(c))Timers.schedule(c,t);
+        // A settings change can affect exact access even without a permission broadcast.
+        if (rebuild) for (var timer : Timers.list(c)) Timers.schedule(c, timer);
 
-        due.forEach((item, nextItem) -> {
-            synchronized (Utilities.class) {
-                String key="pending:"+item.id();
-                if (Utilities.current(c,nextItem) && Utilities.prefs(c).getLong(key,0)==item.at()
-                        && post(c,CHANNEL,()->Utilities.notifyDue(c,item)))
-                    Utilities.prefs(c).edit().remove(key).apply();
-            }
-        });
-        boolean changed=!due.isEmpty();
-        java.util.Set<String> blocked = new java.util.HashSet<>();
-        var previousBlocked = state.getStringSet("blockedTasks", java.util.Set.of());
-        boolean notificationsAllowed = allowed(c, CHANNEL);
-        for(var t:tasks){
-            if(t.due()>now)break;
-            String key = t.id() + ":" + t.due();
-            if (!notificationsAllowed) {
-                blocked.add(key);
-                if (previousBlocked.contains(key)) continue;
-            }
-            TaskStore.Task current = store.pendingAt(t.id(), t.due());
-            if (current == null) continue;
-            if (post(c, CHANNEL, () -> show(c, current))) {
-                changed |= store.markReminded(current);
-            }
-        }
-        if (!blocked.equals(previousBlocked)) state.edit().putStringSet("blockedTasks", blocked).apply();
         Maintenance.ensure(c,!times.isEmpty() || store.nextReminder()!=null);
-        if(changed)TaskStore.signalChange(c);
+        if (changed || !due.isEmpty()) TaskStore.signalChange(c);
     }
     static void dismiss(Context context, long id) {
         context.getSystemService(NotificationManager.class).cancel(Long.toString(id), 0);

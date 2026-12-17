@@ -1,6 +1,19 @@
 package com.wechattodo.assistant;
 
 final class ReminderPolicy {
+    enum Delivery { POSTED, BLOCKED, RETRY }
+
+    // An explicit block ends this occurrence. A transient failure leaves it eligible for retry.
+    static Delivery deliver(boolean enabled, Runnable send) {
+        if (!enabled) return Delivery.BLOCKED;
+        try {
+            send.run();
+            return Delivery.POSTED;
+        } catch (RuntimeException failure) {
+            return Delivery.RETRY;
+        }
+    }
+
     static boolean retry(long due,long now){
         return due>0 && due<=now && now-due<=15*60_000L;
     }

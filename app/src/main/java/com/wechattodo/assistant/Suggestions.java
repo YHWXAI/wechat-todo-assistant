@@ -11,6 +11,7 @@ import static com.wechattodo.assistant.SuggestionPolicy.Slot;
 
 public final class Suggestions extends BroadcastReceiver {
     static final String CHANNEL="task_suggestions";
+    static final String CHANNEL_NAME="询问是否添加待办";
     private static final long DAY=86400000L;
     static SharedPreferences prefs(Context c){
         SharedPreferences p=c.getSharedPreferences(CHANNEL,0);
@@ -28,19 +29,29 @@ public final class Suggestions extends BroadcastReceiver {
         }
         edit.putBoolean(marker,true).apply();
     }
-    static LocalTime time(Context c,Slot s){
-        return LocalTime.parse(prefs(c).getString(s.name(),s.initial().toString()));
+    static LocalTime time(SharedPreferences p, Slot slot){
+        return LocalTime.parse(p.getString(slot.name(),slot.initial().toString()));
     }
-    static void setTime(Context c,Slot s,LocalTime t){
-        saveTime(prefs(c),s,t);
+    // Older versions use the same value for learned suggestions and manual settings.
+    static boolean confirmed(SharedPreferences p, Slot slot){
+        return Slot.COMMON.contains(slot) && p.contains(slot.name()) && p.getBoolean("confirmed:"+slot,false);
+    }
+    static void setTime(Context c,Slot slot,LocalTime value){
+        choose(prefs(c),slot,value);
         CloudSync.changed(c);
+    }
+    static void choose(SharedPreferences p,Slot slot,LocalTime value){
+        var edit=p.edit().remove("last"+slot).remove("count"+slot);
+        if(value==null) edit.remove(slot.name()).remove("confirmed:"+slot);
+        else edit.putString(slot.name(),value.toString()).putBoolean("confirmed:"+slot,true);
+        edit.apply();
     }
     private static void saveTime(SharedPreferences p,Slot s,LocalTime t){
         p.edit().putString(s.name(),t.toString()).remove("last"+s).remove("count"+s).apply();
     }
     // Three consecutive confirmations of the same alternative, on the suggested day.
     static void learn(SharedPreferences p,String key,long proposed,long chosen){
-        if(key.isEmpty())return;
+        if(key.isEmpty() || p.getBoolean("confirmed:"+key,false))return;
         ZoneId zone=ZoneId.systemDefault();
         var before=Instant.ofEpochMilli(proposed).atZone(zone);
         var after=Instant.ofEpochMilli(chosen).atZone(zone);
@@ -69,13 +80,13 @@ public final class Suggestions extends BroadcastReceiver {
         var manager=c.getSystemService(NotificationManager.class);
         NotificationChannel channel=manager.getNotificationChannel(CHANNEL);
         if(channel==null){
-            channel=new NotificationChannel(CHANNEL,"添加待办提示",NotificationManager.IMPORTANCE_HIGH);
+            channel=new NotificationChannel(CHANNEL,CHANNEL_NAME,NotificationManager.IMPORTANCE_HIGH);
             channel.setSound(null,null);
             channel.enableVibration(false);
-        }else if("添加待办提示".contentEquals(channel.getName())){
+        }else if(CHANNEL_NAME.contentEquals(channel.getName())){
             return;
         }else{
-            channel.setName("添加待办提示");
+            channel.setName(CHANNEL_NAME);
         }
         manager.createNotificationChannel(channel);
     }

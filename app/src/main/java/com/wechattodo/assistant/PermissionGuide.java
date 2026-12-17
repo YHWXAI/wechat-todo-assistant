@@ -162,7 +162,7 @@ final class PermissionGuide {
         primary = text("",15,INK,true);
         button(skip,false);
         button(primary,true);
-        skip.setOnClickListener(v -> { if(reviewed) host.showReminderTest(); else finish(); });
+        skip.setOnClickListener(v -> finish());
         primary.setOnClickListener(v -> {
             if (waiting) return;
             if (reviewed || firstMissing()<0) finish();
@@ -197,9 +197,9 @@ final class PermissionGuide {
             states[i].setText(optional?"建议设置  ›":"去开启  ›");
         }
         if(firstMissing()<0) reviewed=true;
-        hint.setText(firstMissing()<0?(vendorTip()?"建议检查后台设置，减少锁屏提醒延迟":"可测试一次，确认能收到提醒"):reviewed ? "未开启的权限可稍后在设置中调整" : "按提示授权，后台设置可稍后调整");
-        skip.setVisibility(reviewed && !Reminders.appEnabled(host) ? View.GONE : View.VISIBLE);
-        skip.setText(reviewed ? "测试提醒" : "稍后设置");
+        hint.setText(firstMissing()<0?(vendorTip()?"建议检查后台设置，减少锁屏提醒延迟":"提醒权限已开启"):reviewed ? "未开启的权限可稍后在设置中调整" : "按提示授权，后台设置可稍后调整");
+        skip.setVisibility(reviewed ? View.GONE : View.VISIBLE);
+        skip.setText("稍后设置");
         primary.setText(reviewed ? "完成" : "去开启");
     }
 

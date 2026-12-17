@@ -399,15 +399,10 @@ final class TaskRules {
         if (parts.length != 2) return List.of(message);
         String first = normalize(parts[0]);
         String second = normalize(parts[1]);
-        Matcher day = LEADING_DATE.matcher(first);
-        if (!day.find() || !SAME_DAY_CLOCK.matcher(second).find() || hasDate(second) || !hasSchedule(second)
+        String date = leadingDay(first);
+        if (date.isEmpty() || !SAME_DAY_CLOCK.matcher(second).find() || hasDate(second) || !hasSchedule(second)
                 || notificationTask(first) == null || withdraws(first, second)
                 || !rescheduledTime(second).isEmpty()) return List.of(message);
-        String date = switch (day.group(1)) {
-            case "明早", "明晚", "明儿" -> "明天";
-            case "今早", "今晨", "今晚" -> "今天";
-            default -> day.group(1);
-        };
         String inherited = date + parts[1].strip();
         return notificationTask(inherited) == null ? List.of(message) : List.of(parts[0].strip(), inherited);
     }
@@ -1055,7 +1050,7 @@ final class TaskRules {
         }
     }
 
-    private static boolean hasDate(String text) {
+    static boolean hasDate(String text) {
         return SCOPED_YEAR_DATE.matcher(text).find() || SCOPED_MONTH_DAY.matcher(text).find()
                 || NUMERIC_DATE.matcher(text).find() || CHINESE_DATE.matcher(text).find() || SHORT_DATE.matcher(text).find()
                 || RELATIVE.matcher(text).find() || WEEKDAY.matcher(text).find() || LAST_WORKDAY.matcher(text).find() || MONTH_END.matcher(text).find()
@@ -1077,6 +1072,40 @@ final class TaskRules {
             if(m.lookingAt())s=s.substring(m.end()).replaceFirst("^[，,\\s]+","");
         }
         return s;
+    }
+
+    static boolean hasClock(String text) {
+        return TIME.matcher(text).find();
+    }
+
+    // A named anchor changes what "半小时后" is relative to. Reuse the same number
+    // and duration grammar as ordinary relative reminders, including 一个半小时.
+    private static final Pattern SLOT_OFFSET = Pattern.compile(
+            "^(?:的)?(?:提前|之前|之后|以前|以后|前|后|推迟|延后|过)?" + DURATION_VALUE + "(?:之前|之后|以前|以后|前|后)?");
+
+    record SlotOffset(int length, long minutes) {}
+    static SlotOffset slotOffset(String suffix) {
+        Matcher m = SLOT_OFFSET.matcher(suffix);
+        if (!m.find() || m.group(3).matches("天|周")) return null;
+        String word = m.group();
+        if (!word.matches(".*(?:前|后|推迟|过).*")) return null;
+        ZonedDateTime zero = Instant.EPOCH.atZone(java.time.ZoneOffset.UTC);
+        try {
+            long minutes = relativeDeadline(m, zero) / 60000L;
+            return new SlotOffset(word.length(), word.contains("前") ? -minutes : minutes);
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+    }
+
+    static String leadingDay(String first) {
+        Matcher day = LEADING_DATE.matcher(first);
+        if (!day.find()) return "";
+        return switch (day.group(1)) {
+            case "明早", "明晚", "明儿" -> "明天";
+            case "今早", "今晨", "今晚" -> "今天";
+            default -> day.group(1);
+        };
     }
 
     static boolean precise(String text) {

@@ -10,17 +10,18 @@ import org.json.*;
 
 final class Timers {
     static final String ACTION="com.wechattodo.assistant.TIMER";
-    record Timer(String id,String name,long total,long wall,long elapsed,int boot,boolean fixed,long paused,boolean ringing){
+    record Timer(String id,String name,long total,long wall,long elapsed,int boot,boolean fixed,long paused,boolean ringing,boolean suppressed){
+        boolean shouldAlert(){return ringing && !suppressed;}
         long left(Context c){
             if(ringing)return 0;
             if(paused>0)return paused;
             return Math.max(0,!fixed&&boot==bootId(c)?elapsed-SystemClock.elapsedRealtime():wall-System.currentTimeMillis());
         }
-        Timer pause(Context c){return paused>0?start(c,id,name,total,paused,false):new Timer(id,name,total,wall,elapsed,boot,false,Math.max(1,left(c)),false);}
+        Timer pause(Context c){return paused>0?start(c,id,name,total,paused,false):new Timer(id,name,total,wall,elapsed,boot,false,Math.max(1,left(c)),false,false);}
     }
     static int bootId(Context c){return Settings.Global.getInt(c.getContentResolver(),Settings.Global.BOOT_COUNT,-1);}
     static Timer start(Context c,String id,String name,long total,long left,boolean fixed){
-        return new Timer(id,name,total,System.currentTimeMillis()+left,SystemClock.elapsedRealtime()+left,bootId(c),fixed,0,false);
+        return new Timer(id,name,total,System.currentTimeMillis()+left,SystemClock.elapsedRealtime()+left,bootId(c),fixed,0,false,false);
     }
     static SharedPreferences db(Context c){return c.getSharedPreferences("timers",0);}
     static List<Timer> list(Context c){
@@ -33,7 +34,7 @@ final class Timers {
     private static Timer decode(String id,String raw) throws JSONException {
         JSONArray a=new JSONArray(raw);
         return new Timer(id,a.getString(0),a.getLong(1),a.getLong(2),a.getLong(3),
-                a.getInt(4),a.getBoolean(5),a.getLong(6),a.getBoolean(7));
+                a.getInt(4),a.getBoolean(5),a.getLong(6),a.getBoolean(7),a.optBoolean(8,false));
     }
     static Timer get(Context c,String id){
         String raw=db(c).getString(id,null);
@@ -48,7 +49,7 @@ final class Timers {
         var edit=p.edit();for(int i=0;i<Math.min(3,values.size());i++)edit.putString(""+i,values.get(i));edit.apply();
     }
     static synchronized void put(Context c,Timer t){
-        db(c).edit().putString(t.id,new JSONArray().put(t.name).put(t.total).put(t.wall).put(t.elapsed).put(t.boot).put(t.fixed).put(t.paused).put(t.ringing).toString()).apply();
+        db(c).edit().putString(t.id,new JSONArray().put(t.name).put(t.total).put(t.wall).put(t.elapsed).put(t.boot).put(t.fixed).put(t.paused).put(t.ringing).put(t.suppressed).toString()).apply();
     }
     static PendingIntent action(Context c,String id,String op){
         Intent i=new Intent(c,Reminders.class).setAction(ACTION).setData(Uri.parse("hedgehog://timer/"+id+"/"+op));
@@ -69,11 +70,7 @@ final class Timers {
         }
         long at=System.currentTimeMillis()+t.left(c);
         if(!t.fixed&&Math.abs(at-t.wall)>1500)put(c,start(c,t.id,t.name,t.total,t.left(c),false));
-        if(a.canScheduleExactAlarms())try{a.setAlarmClock(new AlarmManager.AlarmClockInfo(at,open(c,t.id)),p);return;}catch(SecurityException | IllegalStateException ignored){}
-        try { a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,p); }
-        catch (IllegalStateException | SecurityException ex) {
-            // Retry when timers are reconciled.
-        }
+        Reminders.register(a, at, p, open(c, t.id), a.canScheduleExactAlarms());
     }
     static synchronized String finish(Context c,String id,boolean again){
         Timer t=get(c,id);if(t==null)return null;
@@ -105,10 +102,10 @@ final class Timers {
         Map<String,AlertDialog> shown=dialogs.computeIfAbsent(a,k->new HashMap<>());
         boolean enabled = Reminders.canNotify(a);
         for(String id:new ArrayList<>(shown.keySet())){
-            Timer t=get(a,id);if(!enabled||t==null||!t.ringing())shown.get(id).dismiss();
+            Timer t=get(a,id);if(!enabled||t==null||!t.shouldAlert())shown.get(id).dismiss();
         }
         if (!enabled) return;
-        for(Timer t:list(a))if(t.ringing&&!shown.containsKey(t.id)){
+        for(Timer t:list(a))if(t.shouldAlert()&&!shown.containsKey(t.id)){
             AlertDialog d=new ThemeUi.Builder(a).setTitle(t.name+"时间到").setMessage("倒计时已结束").setCancelable(false)
                 .setNegativeButton("再来一次",(x,i)->finish(a,t.id,true)).setPositiveButton("停止",(x,i)->finish(a,t.id,false)).show();
             shown.put(t.id,d);d.setOnDismissListener(x->shown.remove(t.id));
@@ -134,15 +131,17 @@ final class Timers {
     // Persist first so a late broadcast is harmless.
     private static synchronized void expire(Context c, Timer t, boolean notify) {
         if(!t.equals(get(c,t.id)))return;
-        put(c,new Timer(t.id,t.name,t.total,t.wall,t.elapsed,t.boot,t.fixed,0,true));
+        // Retain finished timers and their photos without replaying an explicitly blocked alert.
+        boolean suppressed = !Reminders.canNotify(c);
+        put(c,new Timer(t.id,t.name,t.total,t.wall,t.elapsed,t.boot,t.fixed,0,true,suppressed));
         TaskStore.signalChange(c);
-        if (!notify) return;
+        if (!notify || suppressed) return;
         Notification n=new Notification.Builder(c,Reminders.CHANNEL).setSmallIcon(R.drawable.ic_reminder)
           .setContentTitle(t.name+"时间到").setContentText("倒计时已结束").setContentIntent(open(c,t.id))
           .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PRIVATE)
           .setDeleteIntent(action(c,t.id,"stop")).addAction(new Notification.Action.Builder(null,"再来一次",action(c,t.id,"again")).build())
           .addAction(new Notification.Action.Builder(null,"停止",action(c,t.id,"stop")).build()).build();
         n.flags|=Notification.FLAG_INSISTENT;
-        Reminders.post(c,Reminders.CHANNEL,()->c.getSystemService(NotificationManager.class).notify(t.id,1,n));
+        Reminders.post(c,()->c.getSystemService(NotificationManager.class).notify(t.id,1,n));
     }
 }

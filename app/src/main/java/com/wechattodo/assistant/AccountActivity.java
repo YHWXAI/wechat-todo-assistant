@@ -239,7 +239,8 @@ public final class AccountActivity extends Activity {
         Runnable render = () -> {
             boolean enabled = state.getBoolean(CloudApi.ENABLED, false);
             toggle.setChecked(enabled);
-            entryState.setText(enabled ? "自动同步" : "手动同步");
+            boolean synced = state.getLong(CloudSync.LAST_SYNC, 0) > 0 || state.getBoolean("ever_backed_up", false);
+            entryState.setText(enabled ? "自动同步" : synced ? "手动同步" : "仅本机");
             if (enabled) {
                 String status = state.getString(CloudSync.STATUS, "待同步");
                 hint.setText(host.getString(state.getBoolean(CloudApi.NOTES, false)

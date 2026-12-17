@@ -185,7 +185,7 @@ final class CloudData {
         if (left <= 0) return;
         var timer = new Timers.Timer(id, data.getString("name"), total, target,
                 Math.addExact(android.os.SystemClock.elapsedRealtime(), left), Timers.bootId(context),
-                data.getBoolean("fixed"), paused, false);
+                data.getBoolean("fixed"), paused, false, false);
         PhotoStore.save(context, "c" + id, photoIds(data));
         Timers.put(context, timer);
         Timers.schedule(context, timer);

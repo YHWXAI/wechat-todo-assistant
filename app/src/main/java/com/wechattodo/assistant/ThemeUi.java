@@ -13,27 +13,21 @@ final class ThemeUi {
     static final int OLIVE=0xffabbb64, GREEN=0xff596727, INK=SoftSurface.INK, RED=0xffb65033;
     static final int MUTED_TEXT = 0xff657169, BUTTON_RADIUS = 16, BUTTON_HEIGHT = 48;
     static int dp(Context c,int n){return Math.round(n*c.getResources().getDisplayMetrics().density);}
-    // A 36 dp face inside a 48 dp touch target. Keep the visible edge on the page margin.
+    // Keep the 48 dp touch target. Only the chevron changes colour when pressed.
     static void addBack(LinearLayout header, String description, Runnable action) {
         Context c = header.getContext();
         ImageButton back = new ImageButton(c);
-        int inset = dp(c, 6);
-        StateListDrawable face = new StateListDrawable();
-        face.addState(new int[]{android.R.attr.state_pressed}, new SoftSurface(back, 18, true));
-        face.addState(new int[]{}, new SoftSurface(back, 18, false));
-        back.setBackground(new InsetDrawable(face, inset));
+        back.setBackground(null);
         back.setStateListAnimator(null);
+        back.setElevation(0);
         back.setPadding(0, 0, 0, 0);
         back.setScaleType(ImageView.ScaleType.CENTER);
         back.setImageResource(R.drawable.ic_back);
+        back.setImageTintList(new ColorStateList(
+                new int[][]{{android.R.attr.state_pressed}, {}}, new int[]{MUTED_TEXT, INK}));
         back.setContentDescription(description);
         back.setOnClickListener(v -> action.run());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(c, 48), dp(c, 48));
-        lp.setMarginStart(-inset);
-        lp.setMarginEnd(inset);
-        header.setClipChildren(false);
-        header.setClipToPadding(false);
-        header.addView(back, lp);
+        header.addView(back, dp(c, 48), dp(c, 48));
     }
 
     static NumberPicker timeWheel(Context context, int maximum, int value, String label, float textPixels) {

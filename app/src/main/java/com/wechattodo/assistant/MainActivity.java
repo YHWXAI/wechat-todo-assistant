@@ -5,7 +5,6 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.AlarmManager;
-import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
@@ -117,7 +116,9 @@ public final class MainActivity extends Activity {
     private TextView taskTitle;
     private TaskListScrollView taskScroll;
     private FrameLayout homeViewport;
-    private TextView suggestionState,listenerState,reminderState,exactState;
+    private TextView listenerState, listenerHint, groupState, notificationState;
+    private LinearLayout notificationDetails;
+    private android.widget.ImageView notificationArrow;
     private TextView count;
     private View taskSort;
     private android.widget.Switch clipboardSwitch;
@@ -186,7 +187,9 @@ public final class MainActivity extends Activity {
         setContentView(pageHost);
         WindowInsetsController controller = getWindow().getInsetsController();
         if (controller != null) {
-            controller.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS, WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            int lightBars=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            controller.setSystemBarsAppearance(lightBars,lightBars);
         }
         if (savedState != null) {
             int index = savedState.getInt(SELECTED_TAB);
@@ -351,8 +354,26 @@ public final class MainActivity extends Activity {
     private final List<View> settingsScreens = new ArrayList<>();
     private final EnumMap<SuggestionPolicy.Slot,TextView> timeLabels=new EnumMap<>(SuggestionPolicy.Slot.class);
     private void refreshTimes(){
-        timeLabels.forEach((slot,label)->label.setText(Suggestions.time(this,slot).toString()));
+        var prefs=Suggestions.prefs(this);
+        timeLabels.forEach((slot,label)->{
+            boolean set=Suggestions.confirmed(prefs,slot);
+            label.setText(set ? Suggestions.time(prefs,slot).toString() : "未设置");
+            label.setTextColor(set ? GREEN : SUBTLE);
+        });
     }
+
+    private void editTime(SuggestionPolicy.Slot slot) {
+        var prefs=Suggestions.prefs(this);
+        Runnable clear=()->{
+            Suggestions.setTime(this,slot,null);
+            refreshTimes();
+        };
+        new TimeWheelDialog(this).show(slot.label+"提醒时间",Suggestions.time(prefs,slot),null,chosen->{
+            Suggestions.setTime(this,slot,chosen);
+            refreshTimes();
+        },Suggestions.confirmed(prefs,slot) ? clear : null);
+    }
+
     private int settingsIndex;
 
     private boolean completedVisible;
@@ -387,12 +408,18 @@ public final class MainActivity extends Activity {
         return page;
     }
 
+    private LinearLayout settingCard(){
+        LinearLayout group=card();
+        group.setPadding(dp(16),dp(8),dp(16),dp(8));
+        return group;
+    }
+
     private LinearLayout settingLine(LinearLayout group,int icon){
-        if(group.getChildCount()>0){
+        if(group.getChildCount()>0 || group==notificationDetails){
             View line=new View(this);line.setBackgroundColor(0x18000000);group.addView(line,-1,1);
         }
         LinearLayout row=new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);row.setMinimumHeight(dp(52));
+        row.setGravity(Gravity.CENTER_VERTICAL);row.setMinimumHeight(dp(group==notificationDetails ? 48 : 52));
         if(icon!=0){
             android.widget.ImageView iv=new android.widget.ImageView(this);
             iv.setImageResource(icon);iv.setColorFilter(SUBTLE);
@@ -404,35 +431,54 @@ public final class MainActivity extends Activity {
 
     private TextView settingRow(LinearLayout group,String name,int icon,String detail,Runnable run){
         LinearLayout row=settingLine(group,icon);
-        TextView title=label(name,16,INK,false);
+        TextView title=label(name,group==notificationDetails?15:16,INK,false);
         title.setPadding(icon==0?0:dp(12),0,0,0);
         row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         TextView value=label(detail,14,GREEN,false);
-        row.addView(value);row.addView(label("  ›",21,SUBTLE,false));
+        row.addView(value);
+        android.widget.ImageView arrow=new android.widget.ImageView(this);
+        arrow.setImageResource(R.drawable.ic_back);
+        arrow.setColorFilter(SUBTLE);
+        arrow.setRotation(180);
+        var lp=new LinearLayout.LayoutParams(dp(16),dp(16));
+        lp.leftMargin=dp(7);
+        row.addView(arrow,lp);
         row.setOnClickListener(v->run.run());
         return value;
     }
 
-    private TextView backgroundState, soundMode, listenerHint, backgroundHint;
-    private TextView dueNotificationState;
-
-    void showReminderTest() {
-        if (!Reminders.canNotify(this)) {
-            openNotificationSettings(Reminders.CHANNEL);
-            return;
-        }
-        Reminders.test(this);
-        Toast.makeText(this,"约 10 秒后提醒，可锁屏测试",Toast.LENGTH_SHORT).show();
+    private void toggleNotifications() {
+        boolean open=notificationDetails.getVisibility()!=View.VISIBLE;
+        notificationDetails.setVisibility(open ? View.VISIBLE : View.GONE);
+        notificationArrow.setRotation(open ? 90 : -90);
+        ((View)notificationState.getParent()).setStateDescription(open ? "已展开" : "已收起");
+        if(open) renderNotificationDetails();
     }
 
-    private void soundRows(LinearLayout page) {
-        LinearLayout sound = card();
-        add(page, sound, 16);
-        dueNotificationState = settingRow(sound, "到期提醒", R.drawable.ic_bell, "",
-                () -> openNotificationSettings(Reminders.CHANNEL));
-        Suggestions.ensureChannel(this);
-        suggestionState=settingRow(sound,"添加待办提示",R.drawable.ic_chat,"",
-                ()->openNotificationSettings(Suggestions.CHANNEL));
+    private void renderNotificationDetails(){
+        notificationDetails.removeAllViews();
+        if(!Reminders.appEnabled(this)){
+            settingRow(notificationDetails,"允许通知",0,"去开启",()->openNotificationSettings(null)).setTextColor(ThemeUi.RED);
+            return;
+        }
+        if(!getSystemService(AlarmManager.class).canScheduleExactAlarms()){
+            settingRow(notificationDetails,"准时提醒",0,"去开启",()->
+                openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        Uri.fromParts("package",getPackageName(),null)))).setTextColor(ThemeUi.RED);
+        }
+        if(Reminders.background(this)==Reminders.Background.RESTRICTED){
+            settingRow(notificationDetails,"后台运行",0,"去设置",()->{
+                PhoneGuide phone=PhoneGuide.current();
+                new ThemeUi.Builder(this).setTitle(phone.name()+"后台设置").setMessage(phone.steps())
+                    .setNegativeButton("取消",null).setPositiveButton("去设置",(d,i)->openBackgroundSettings()).show();
+            }).setTextColor(ThemeUi.RED);
+        }
+        boolean due=Reminders.allowed(this,Reminders.CHANNEL);
+        boolean ask=Reminders.allowed(this,Suggestions.CHANNEL);
+        settingRow(notificationDetails,"到期提醒",0,due?"已开启":"已关闭",()->openNotificationSettings(Reminders.CHANNEL))
+                .setTextColor(due?GREEN:ThemeUi.RED);
+        settingRow(notificationDetails,Suggestions.CHANNEL_NAME,0,ask?"已开启":"已关闭",()->openNotificationSettings(Suggestions.CHANNEL))
+                .setTextColor(ask?GREEN:SUBTLE);
     }
 
     private void openBackgroundSettings() {
@@ -440,74 +486,58 @@ public final class MainActivity extends Activity {
                 Uri.fromParts("package", getPackageName(), null)));
     }
 
-    private void reminderSettings(LinearLayout permissions) {
-        LinearLayout access = card();
-        add(permissions, access, 8);
-        reminderState = settingRow(access, "发送通知", R.drawable.ic_bell, "", () -> openNotificationSettings(null));
-        exactState = settingRow(access, "准时提醒", R.drawable.home_clock, "", () ->
-                openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                        Uri.fromParts("package", getPackageName(), null))));
-        backgroundState=settingRow(access,"后台运行",R.drawable.ic_shield,"",()->{
-            PhoneGuide phone=PhoneGuide.current();
-            new ThemeUi.Builder(this).setTitle(phone.name()+"后台设置").setMessage(phone.steps())
-                .setNegativeButton("取消",null).setPositiveButton("去设置",(d,i)->openBackgroundSettings()).show();
-        });
-        backgroundHint=label("后台受限，可能延迟提醒。",14,SUBTLE,false);
-        add(access,backgroundHint,0);
-        listenerState=settingRow(access,"自动建立待办",R.drawable.ic_chat,"",()->
+    private void reminderSettings(LinearLayout page) {
+        LinearLayout options=settingCard();
+        add(page,options,19);
+        listenerState=settingRow(options,"自动建立待办",R.drawable.ic_chat,"",()->
             new ThemeUi.Builder(this).setTitle("自动建立待办")
                 .setMessage("允许读取通知后可识别待办和取件码。通知可能包含私人消息，关闭后仍可手动添加待办。")
                 .setNegativeButton("取消",null).setPositiveButton("去设置",(d,i)->
                     openSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))).show());
-        listenerHint=label("",14,SUBTLE,false);
-        add(access,listenerHint,0);
-
-        LinearLayout options=card();add(permissions,options,19);
-        settingRow(options,"常用提醒时间",R.drawable.home_clock,"",()->showSetting(1));
-        settingRow(options,"群聊识别",R.drawable.ic_group,"",()->startActivity(new Intent(this,MonitoringActivity.class)));
+        listenerHint=label("已授权但未连接。若未恢复，请重新开启通知读取。",14,SUBTLE,false);
+        listenerHint.setVisibility(View.GONE);
+        add(options,listenerHint,0);
+        groupState=settingRow(options,"群聊识别",R.drawable.ic_group,"",()->startActivity(new Intent(this,MonitoringActivity.class)));
+        settingRow(options,"默认提醒时间",R.drawable.home_clock,"",()->showSetting(1));
         addClipboardSwitch(options);
 
-        soundMode = label("", 14, SUBTLE, false);
-        add(permissions, soundMode, 20);
-        soundRows(permissions);
-        if(PhoneGuide.current().name().equals("小米"))
-            add(permissions,label("若提醒无声，点对应类别检查声音、振动和锁屏通知。",13,SUBTLE,false),12);
-        TextView test=label("测试提醒",16,INK,true);ThemeUi.button(test,true);
-        add(permissions,test,20);
-        test.setOnClickListener(v->showReminderTest());
+        Suggestions.ensureChannel(this);
+        LinearLayout sound=settingCard();
+        add(page,sound,19);
+        notificationState=settingRow(sound,"通知与提醒",R.drawable.ic_bell,"",this::toggleNotifications);
+        LinearLayout row=(LinearLayout)notificationState.getParent();
+        notificationArrow=(android.widget.ImageView)row.getChildAt(row.getChildCount()-1);
+        notificationArrow.setRotation(-90);
+        row.setStateDescription("已收起");
+        notificationDetails=column();
+        notificationDetails.setPadding(dp(34),0,0,0);
+        notificationDetails.setVisibility(View.GONE);
+        add(sound,notificationDetails,0);
     }
+
     private View createSettingsPage(){
         FrameLayout root=new FrameLayout(this);
         LinearLayout page=settingScreen(root,"设置");
-        LinearLayout times=settingScreen(root,"常用提醒时间");
+        LinearLayout times=settingScreen(root,"默认提醒时间");
         LinearLayout update=settingScreen(root,"应用更新");
         if (CloudApi.configured(this)) {
             int accountPage = settingsScreens.size();
             LinearLayout account = settingScreen(root, "账号与同步");
-            LinearLayout entry = card();
+            LinearLayout entry = settingCard();
             add(page, entry, 12);
             TextView accountState = settingRow(entry, "账号与同步", R.drawable.ic_shield,
                     "", () -> showSetting(accountPage));
             AccountActivity.addSettings(this, account, accountState);
         }
         reminderSettings(page);
-        LinearLayout last=card();add(page,last,19);
-        settingRow(last,"应用更新",R.drawable.ic_update,"v"+BuildConfig.VERSION_NAME,()->showSetting(2));
+        LinearLayout last=settingCard();add(page,last,19);
+        settingRow(last,"应用更新",R.drawable.ic_update,"v"+BuildConfig.VERSION_NAME,()->showSetting(2)).setTextColor(SUBTLE);
 
-        add(times,label("消息没写具体时间时，助手会参考以下设置。",14,SUBTLE,false),12);
-        LinearLayout slots=card();add(times,slots,18);
+        add(times,label("设好时段后，明确交给你的事会按对应时间自动添加。消息写了具体时间时，以消息为准。",14,SUBTLE,false),12);
+        LinearLayout slots=settingCard();add(times,slots,18);
         for(var slot:SuggestionPolicy.Slot.COMMON){
-            TextView value=settingRow(slots,slot.label,0,Suggestions.time(this,slot).toString(),()->{});
-            timeLabels.put(slot,value);
-            ((View)value.getParent()).setOnClickListener(v->{
-                var time=Suggestions.time(this,slot);
-                new TimeWheelDialog(this).show(slot.label+"提醒时间",time,null,chosen->{
-                    if(!chosen.equals(time)) Suggestions.setTime(this,slot,chosen);
-                    value.setText(chosen.toString());
-                });
-            });
+            timeLabels.put(slot,settingRow(slots,slot.label,0,"",()->editTime(slot)));
         }
-        add(times,label("同一时段连续 3 次改到同一时间并确认后，自动记住新时间。",13,SUBTLE,false),18);
         android.widget.ImageView logo=new android.widget.ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(66),dp(66));
@@ -819,38 +849,25 @@ public final class MainActivity extends Activity {
     }
 
     private void showPermissions() {
-        boolean listener = hasListenerAccess();
-        boolean reminders = Reminders.appEnabled(this);
-        boolean exact=getSystemService(AlarmManager.class).canScheduleExactAlarms();
-        var background = Reminders.background(this);
-        backgroundState.setText(background==Reminders.Background.EXEMPT?"已允许":background.label);
-        backgroundHint.setVisibility(background==Reminders.Background.RESTRICTED?View.VISIBLE:View.GONE);
-        backgroundState.setTextColor(background==Reminders.Background.RESTRICTED ? ThemeUi.RED : GREEN);
-        String mode = switch (getSystemService(android.media.AudioManager.class).getRingerMode()) {
-            case android.media.AudioManager.RINGER_MODE_SILENT -> "静音";
-            case android.media.AudioManager.RINGER_MODE_VIBRATE -> "振动";
-            default -> "响铃";
-        };
-        int filter = getSystemService(NotificationManager.class).getCurrentInterruptionFilter();
-        boolean quiet = filter == NotificationManager.INTERRUPTION_FILTER_NONE
-                || filter == NotificationManager.INTERRUPTION_FILTER_PRIORITY
-                || filter == NotificationManager.INTERRUPTION_FILTER_ALARMS;
-        soundMode.setText("提醒跟随系统 · "+mode+(quiet?" · 勿扰已开启":""));
-        boolean dueEnabled = Reminders.allowed(this, Reminders.CHANNEL);
-        dueNotificationState.setText(!reminders ? "先开启通知" : dueEnabled ? "已开启" : "已关闭");
-        dueNotificationState.setTextColor(dueEnabled ? GREEN : ThemeUi.RED);
-        boolean suggestions=Reminders.allowed(this,Suggestions.CHANNEL);
-        suggestionState.setText(!reminders?"先开启通知":suggestions?"已开启":"已关闭");
-        suggestionState.setTextColor(suggestions?GREEN:SUBTLE);
-        boolean connected=listener&&WeChatListener.connected();
-        reminderState.setTextColor(reminders ? GREEN : ThemeUi.RED);
-        exactState.setTextColor(exact ? GREEN : ThemeUi.RED);
+        boolean listener=hasListenerAccess();
+        boolean connected=listener && WeChatListener.connected();
         listenerState.setText(connected?"已开启":listener?"需检查":"去开启");
-        listenerState.setTextColor(connected?GREEN:0xffad571c);
-        listenerHint.setVisibility(connected?View.GONE:View.VISIBLE);
-        listenerHint.setText(listener?"已授权但未连接。若未恢复，请重新开启通知读取。":"开启后可识别聊天待办和快递取件码。");
-        reminderState.setText(reminders?R.string.enabled:R.string.disabled);
-        exactState.setText(exact?R.string.enabled:R.string.disabled);
+        listenerState.setTextColor(connected?GREEN:listener?ThemeUi.RED:SUBTLE);
+        listenerHint.setVisibility(listener&&!connected?View.VISIBLE:View.GONE);
+        int groups=0;
+        var monitoring=new MonitoringSettings(this);
+        for(var app:MonitoringRules.App.values()){
+            for(var chat:monitoring.conversations(app)) if(chat.group()) groups++;
+        }
+        groupState.setText(groups==0?"添加群聊":groups+" 个群聊");
+        String issue=null;
+        if(!Reminders.appEnabled(this)) issue="去开启";
+        else if(!Reminders.allowed(this,Reminders.CHANNEL)) issue="到期提醒已关闭";
+        else if(!getSystemService(AlarmManager.class).canScheduleExactAlarms()) issue="可能延迟";
+        else if(Reminders.background(this)==Reminders.Background.RESTRICTED) issue="后台受限";
+        notificationState.setText(issue==null?getString(R.string.enabled):issue);
+        notificationState.setTextColor(issue==null?GREEN:ThemeUi.RED);
+        if(notificationDetails.getVisibility()==View.VISIBLE) renderNotificationDetails();
     }
 
     private boolean hasListenerAccess() {

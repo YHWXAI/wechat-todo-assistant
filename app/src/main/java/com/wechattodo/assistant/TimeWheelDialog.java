@@ -24,6 +24,10 @@ final class TimeWheelDialog {
     }
 
     void show(String title, LocalTime initial, View dateRow, Consumer<LocalTime> onChosen) {
+        show(title, initial, dateRow, onChosen, null);
+    }
+
+    void show(String title, LocalTime initial, View dateRow, Consumer<LocalTime> onChosen, Runnable onClear) {
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(16), dp(8), dp(16), dp(4));
@@ -54,7 +58,9 @@ final class TimeWheelDialog {
 
         ScrollView scroll = new ScrollView(activity);
         scroll.addView(panel);
-        new ThemeUi.Builder(activity).setTitle(title).setView(scroll)
+        var builder = new ThemeUi.Builder(activity).setTitle(title).setView(scroll);
+        if (onClear != null) builder.setNeutralButton("清除", (dialog, which) -> onClear.run());
+        builder
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok, (dialog, which) ->
                         onChosen.accept(LocalTime.of(hours.getValue(), minutes.getValue())))

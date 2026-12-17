@@ -14,6 +14,7 @@ public final class CommonTimesCheck {
         var prefs=(SharedPreferences)Proxy.newProxyInstance(CommonTimesCheck.class.getClassLoader(),
                 new Class<?>[]{SharedPreferences.class,SharedPreferences.Editor.class},(self,m,a)->{
             switch(m.getName()){
+                case "contains": return data.containsKey(a[0]);
                 case "edit": return self;
                 case "apply": return null;
                 case "remove": data.remove(a[0]);return self;
@@ -45,6 +46,18 @@ public final class CommonTimesCheck {
             check("09:20".equals(data.get(s.name()))&&!data.containsKey("count"+s));
         }
         check(!data.containsKey("DAY"));
-        System.out.println("PASS: five defaults, one-time reset, unrelated data preserved, independent learning");
+        check(!Suggestions.confirmed(prefs,Slot.EARLY));
+        for(Slot slot:Slot.COMMON){
+            check(!Suggestions.confirmed(prefs,slot));
+            Suggestions.choose(prefs,slot,slot.initial());
+            check(Suggestions.confirmed(prefs,slot));
+            for(int i=0;i<4;i++)Suggestions.learn(prefs,slot.name(),proposed,chosen);
+            check(Suggestions.time(prefs,slot).equals(slot.initial()));
+            Suggestions.choose(prefs,slot,LocalTime.of(18,37));
+            check(Suggestions.time(prefs,slot).equals(LocalTime.of(18,37)));
+            Suggestions.choose(prefs,slot,null);
+            check(!Suggestions.confirmed(prefs,slot) && Suggestions.time(prefs,slot).equals(slot.initial()));
+        }
+        System.out.println("PASS: five defaults, one-time reset, unrelated data preserved, independent learning, manual confirmation, edits and reset");
     }
 }
