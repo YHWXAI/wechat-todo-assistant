@@ -42,17 +42,17 @@
 
 ## 构建与发布
 
-本项目使用 JDK 17、Gradle 8.9 和 Android SDK 35。配置 Android SDK 路径后运行 `gradlew.bat :app:assembleDebug :app:lintDebug`。
+每次发布先读 [项目规则](AGENTS.md) 和本机发布配置。使用 JDK 17、Gradle 8.9 和 Android SDK 35。运行 `python3 scripts/build-candidate.py` 生成递增版本的签名 Release 包，同一版本的多机验收和发布复用 `.android-tools/candidates/` 中的原包。
 
-发布时提高 `versionCode` 和 `versionName`，使用与已安装版本相同的签名密钥。先将签名 APK 放到自有服务器的 `/updates/v<版本>/WeChatTodo-debug.apk`，确认 HTTPS 下载和校验值正确后，再更新 `/updates/updates.json`。版本文件包含 `version`（例如 `v0.2.37`）、`size`（字节数）及 `digest`（以 `sha256:` 开头的 SHA-256）。保留旧版本的文件路径，供仍读到旧版本信息的手机使用。请妥善备份原签名密钥。
+1. 确认已获发布授权并完成验收。在本机运行 `python3 scripts/publish-direct.py <已验收APK> --publish <用户名>@<正式服务器IP>`。先核对 SSH 主机指纹，使用本机已信任的主机记录。也可在已核对的宝塔面板上传并校验同一包，再原子切换清单。
+2. 运行 `python3 scripts/publish-direct.py <已验收APK> --verify-only` 核对正式清单、下载、应用标识、发布签名和文件内容。再验证手机旧版本能检测更新。保留各版本独立的下载路径。
+3. 用户要求推送时，向 GitHub 归档源码、标签和更新记录。禁止将安装包推到 `updates` 分支、触发旧发布工作流或依赖服务器从 GitHub 拉取。直传失败时保留线上可用版本，排查并重试。
 
 从 v0.2.8 起，更新渠道使用与测试机上重新安装的 v0.2.7 一致的签名。仍使用旧签名的 v0.2.6 及更早版本需要在迁移数据后重新安装。旧版下载路径继续保留。
 
-已有本地签名 APK 时，可在配置 Android SDK 后运行 `python3 scripts/prepare-update.py <已签名的APK> <updates分支检出目录> --already-signed`。脚本核对 APK 后生成版本目录和更新清单。GitHub `updates` 分支可保存发布记录，用户端更新以自有服务器上的清单为准。
+## 签名工具说明
 
-## 云端签名与发布
-
-GitHub Actions 中的 **Publish signed Android update** 工作流可在 `main` 分支手动运行，使用仓库的加密 Actions Secrets 签名，再更新 `updates` 分支。工作流先构建并运行 Lint，随后检查当前更新渠道的签名指纹、应用标识和递增的版本号。任一检查失败时不会推送更新，也不会替换历史版本。
+以下是历史签名工具文档。正式发布只使用本机验收过的签名包，不运行旧版 **Publish signed Android update** 工作流。请妥善备份原签名密钥，避免将凭据提交到仓库。
 
 需要启用云端签名时，可以在持有当前更新渠道签名密钥的电脑上用 PowerShell 运行下面的上传脚本。脚本会下载并校验 GitHub 官方便携版工具，必要时引导你在浏览器中登录 GitHub。
 
@@ -75,7 +75,7 @@ powershell -NoProfile -File .\scripts\upload-signing-key.ps1
 
 两个工作流均通过 `scripts/setup-android.sh` 初始化 SDK，不依赖镜像预先将 `sdkmanager` 加入 PATH。命令行工具缺失时从 Google 官方下载固定版本并校验 SHA-256。工作流修复后应从最新 `main` 发起一次新的验证运行；重跑旧记录可能继续使用旧版工作流。
 
-密钥只在工作流签名阶段恢复到临时目录，步骤结束后清理，不上传为构建产物。云端流程完成并确认手机可以覆盖更新之后，可移除原电脑上的副本；另在密码管理器或加密离线存储中保留可恢复的备份，避免丢失后无法继续更新。上传脚本不会自动删除本地文件。
+密钥只在工作流签名阶段恢复到临时目录，步骤结束后清理，不上传为构建产物。请在本机保留发布所需签名，并在加密离线存储中保留可恢复的备份。上传脚本不会自动删除本地文件。
 
 ## 分阶段回归
 
