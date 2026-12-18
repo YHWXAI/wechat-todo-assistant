@@ -4,7 +4,7 @@
 
 ## 安装和使用
 
-从 [刺猬待办服务器下载 Android 0.2.57](https://todo-api.yhwxai1.com/updates/v0.2.57/WeChatTodo-debug.apk)。更新时直接覆盖安装，待办数据库会保留。使用同一签名的旧版本可先从服务器覆盖安装一次，之后在应用内更新。
+从 [刺猬待办服务器下载 Android 0.2.58](https://todo-api.yhwxai1.com/updates/v0.2.58/WeChatTodo-debug.apk)。更新时直接覆盖安装，待办数据库会保留。使用同一签名的旧版本可先从服务器覆盖安装一次，之后在应用内更新。
 
 首次使用需通过手机号验证码登录。自动同步默认关闭，首次同步前内容只保存在本机，没有云端备份。
 
