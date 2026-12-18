@@ -5,11 +5,11 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -17,10 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
-import java.security.MessageDigest;
 import java.util.Arrays;
-import java.util.Locale;
-import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -31,7 +28,6 @@ final class AppUpdates {
     private static final String ASSET = "WeChatTodo-debug.apk";
     private static final int MAX_MANIFEST_BYTES = 4096;
     private static final int MAX_APK_BYTES = 64 * 1024 * 1024;
-    private static final long PROGRESS_INTERVAL_NANOS = 200_000_000L;
     private static final Pattern VERSION = Pattern.compile("v?(\\d{1,6})\\.(\\d{1,6})(?:\\.(\\d{1,6}))?");
     private static final Pattern DIGEST = Pattern.compile("sha256:[0-9a-f]{64}");
 
@@ -43,7 +39,7 @@ final class AppUpdates {
         }
     }
 
-    record Release(String version, long size, String digest) {}
+    record Release(String version, long size, String digest, UpdateTransfer.Patch patch) {}
 
     static Release latest() throws IOException, JSONException {
         // The version manifest changes in place, while each version's APK has an immutable URL.
@@ -78,64 +74,54 @@ final class AppUpdates {
         if (size <= 0 || size > MAX_APK_BYTES || !DIGEST.matcher(digest).matches()) {
             throw new UpdateFailure("发布的 APK 缺少有效的大小或 SHA-256 校验值。");
         }
-        return new Release(tag, size, digest);
+        return new Release(tag, size, digest, patchFor(json.optJSONArray("patches"), installed, size));
     }
 
-    static void download(Context context, Release release, LongConsumer progress)
+    private static UpdateTransfer.Patch patchFor(JSONArray patches, String installed, long fullSize) {
+        String from = installed.startsWith("v") ? installed : "v" + installed;
+        for (int i = 0; patches != null && i < patches.length(); i++) {
+            JSONObject item = patches.optJSONObject(i);
+            if (item == null || !from.equals(item.optString("from"))) {
+                continue;
+            }
+            String base = item.optString("base");
+            String digest = item.optString("digest");
+            long size = item.optLong("size", -1);
+            if (size > 0 && size < fullSize && DIGEST.matcher(base).matches()
+                    && DIGEST.matcher(digest).matches()) {
+                return new UpdateTransfer.Patch(base,
+                        new UpdateTransfer.Asset("from-" + from + ".hdp", size, digest));
+            }
+        }
+        return null;
+    }
+
+    static UpdateTransfer transfer(Context context, Release release, UpdateTransfer.Progress progress) {
+        return new UpdateTransfer(new File(context.getNoBackupFilesDir(), "updates"),
+                new UpdateTransfer.Asset(ASSET, release.size(), release.digest()), release.patch(),
+                name -> open(CHANNEL.resolve(release.version() + "/" + name)), progress);
+    }
+
+    // Activity recreation must not start a second writer to the same partial file.
+    static synchronized void download(Context context, Release release, UpdateTransfer transfer)
             throws IOException, GeneralSecurityException, PackageManager.NameNotFoundException {
         File output = UpdateApkProvider.updateFile(context);
-        File temp = File.createTempFile("update-", ".apk", context.getCacheDir());
+        if (output.isFile() && UpdateTransfer.matches(output, release.digest())
+                && verifiedUpdate(context, output) != null) {
+            return;
+        }
+        File candidate = transfer.prepare(new File(context.getApplicationInfo().sourceDir));
         try {
-            copyAsset(release, temp, progress);
-            PackageInfo apk = verifiedUpdate(context, temp);
+            PackageInfo apk = verifiedUpdate(context, candidate);
             if (apk == null || compareVersions(apk.versionName, release.version()) != 0) {
+                transfer.clear();
                 throw new UpdateFailure("安装包的应用名、签名或版本与发布信息不符。");
             }
-            Files.move(temp.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING,
+            Files.move(candidate.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE);
+            transfer.clear();
         } finally {
-            Files.deleteIfExists(temp.toPath());
-        }
-    }
-
-    private static void copyAsset(Release release, File temp, LongConsumer progress)
-            throws IOException, GeneralSecurityException {
-        HttpsURLConnection connection = open(CHANNEL.resolve(release.version() + "/" + ASSET));
-        try {
-            requireSuccess(connection.getResponseCode(), "下载安装包");
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            long length = 0;
-            long lastReport = System.nanoTime();
-            try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(temp)) {
-                byte[] buffer = new byte[8192];
-                int count;
-                while ((count = input.read(buffer)) != -1) {
-                    length += count;
-                    if (length > release.size()) {
-                        throw new UpdateFailure("下载的安装包大小与发布信息不符。");
-                    }
-                    digest.update(buffer, 0, count);
-                    output.write(buffer, 0, count);
-                    long now = System.nanoTime();
-                    if (length < release.size() && now - lastReport >= PROGRESS_INTERVAL_NANOS) {
-                        progress.accept(length);
-                        lastReport = now;
-                    }
-                }
-            }
-            if (length != release.size()) {
-                throw new UpdateFailure("下载的安装包大小与发布信息不符。");
-            }
-            progress.accept(length);
-            StringBuilder actual = new StringBuilder("sha256:");
-            for (byte b : digest.digest()) {
-                actual.append(String.format(Locale.ROOT, "%02x", b & 0xff));
-            }
-            if (!release.digest().contentEquals(actual)) {
-                throw new UpdateFailure("下载的安装包校验失败。");
-            }
-        } finally {
-            connection.disconnect();
+            Files.deleteIfExists(candidate.toPath());
         }
     }
 

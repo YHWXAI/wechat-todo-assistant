@@ -66,15 +66,12 @@ final class UpdateDownloadView extends LinearLayout {
         size.setVisibility(GONE);
     }
 
-    void startDownload(String version, long total) {
-        status.setText(getContext().getString(R.string.downloading_update, version));
+    void showDownloaded(String version, boolean delta, long downloaded, long total) {
+        int label = delta ? R.string.downloading_delta : R.string.downloading_update;
+        status.setText(getContext().getString(label, version));
         percent.setVisibility(VISIBLE);
         meter.setVisibility(VISIBLE);
         size.setVisibility(VISIBLE);
-        showDownloaded(0, total);
-    }
-
-    void showDownloaded(long downloaded, long total) {
         int value = (int) (downloaded * 100 / total);
         meter.setProgress(value);
         percent.setText(getContext().getString(R.string.update_download_percent, value));

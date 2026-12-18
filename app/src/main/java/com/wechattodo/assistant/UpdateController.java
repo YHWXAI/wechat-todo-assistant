@@ -66,21 +66,28 @@ final class UpdateController {
                     finish("暂无新版本", false);
                     return;
                 }
-                if (!download) {
+                UpdateTransfer transfer = AppUpdates.transfer(activity.getApplicationContext(), release,
+                        (delta, bytes, total) -> activity.runOnUiThread(() -> {
+                            if (isActive()) {
+                                downloadView.showDownloaded(release.version(), delta, bytes, total);
+                            }
+                        }));
+                if (!download && !transfer.pending()) {
                     finish("发现新版本 " + release.version(), false);
                     return;
                 }
-                activity.runOnUiThread(() -> {
-                    if (isActive()) {
-                        downloadView.startDownload(release.version(), release.size());
-                    }
-                });
-                AppUpdates.download(activity.getApplicationContext(), release, bytes -> activity.runOnUiThread(() -> {
-                    if (isActive()) {
-                        downloadView.showDownloaded(bytes, release.size());
-                    }
-                }));
-                finish("新版已下载，签名验证通过", true);
+                try {
+                    AppUpdates.download(activity.getApplicationContext(), release, transfer);
+                    finish("新版已下载，签名验证通过", download);
+                } catch (UpdateTransfer.InsufficientSpace noSpace) {
+                    finish("存储空间不足，请清理后继续下载", false);
+                } catch (UpdateTransfer.InvalidAsset invalid) {
+                    finish("安装包校验失败，请重新下载", false);
+                } catch (AppUpdates.UpdateFailure invalid) {
+                    finish(invalid.getMessage(), false);
+                } catch (IOException interrupted) {
+                    finish(transfer.pending() ? "下载中断，点击下方按钮继续下载" : "下载失败，请稍后重试", false);
+                }
             } catch (AppUpdates.UpdateFailure failure) {
                 finish(failure.getMessage(), false);
             } catch (IOException failure) {
