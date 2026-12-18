@@ -14,11 +14,11 @@ public class ImportTextCheck {
             {"去药店取药","去药店取药","生活"}};
         for(String[] c:cases){
             ImportText x=new ImportText(c[0],null);
-            eq(x.title(),c[1]);eq(ImportText.category(x.title()+x.body(),false),c[2]);eq(x.body(),c[0]);
+            eq(x.title(),c[1]);eq(ImportText.noteCategory(x.title()+x.body()),c[2]);eq(x.body(),c[0]);
         }
         eq(new ImportText("正文","分享主题").title(),"分享主题");
-        eq(ImportText.category("试试新的包装设计",true),"工作");
-        eq(ImportText.category("买菜",true),"日常");
+        eq(ImportText.noteCategory("试试新的包装设计"),"灵感");
+        eq(ImportText.noteCategory("买菜"),"生活");
         System.out.println(count+" assertions passed");
     }
 }

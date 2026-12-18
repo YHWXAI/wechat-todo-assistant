@@ -29,7 +29,8 @@ final class CloudData {
             if (id == null) continue;
             var data = new JSONObject().put("title", task.title() == null ? "" : task.title())
                     .put("body", task.body()).put("due", task.due() == null ? JSONObject.NULL : task.due())
-                    .put("done", task.done()).put("category", task.category().name())
+                    // Clients through 0.2.58 require a valid category on the wire. The local task has none.
+                    .put("done", task.done()).put("category", "DAILY")
                     .put("source", task.source())
                     .put("photos", new JSONArray(PhotoStore.ids(context, "t" + task.id())));
             put(items, id, "task", data);
@@ -206,7 +207,6 @@ final class CloudData {
         values.put("title", data.getString("title"));
         values.put("body", data.getString("body"));
         values.put("source", data.getString("source"));
-        values.put("manual_category", TaskCategory.valueOf(data.getString("category")).name());
         values.put("done", data.getBoolean("done") ? 1 : 0);
         if (data.isNull("due")) values.putNull("due"); else values.put("due", data.getLong("due"));
         if (id == 0) {

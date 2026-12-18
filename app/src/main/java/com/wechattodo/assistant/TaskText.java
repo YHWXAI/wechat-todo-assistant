@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 /** Derive a compact list label without changing the saved text. */
 final class TaskText {
     private static final Pattern LEAD=Pattern.compile(
-            "^(?:[，,：:、。\\s]+|请帮我|麻烦你?|请(?!假|款|示|教|客|购|求|柬|帖|愿|缨)你?|帮我|帮忙|记得|别忘了|提醒我|记一下|辛苦你|你好[，,]|早上好[，,]|(?:日常待办|工作待办|待办事项|任务)[：:]|#{1,6}\\s+)");
+            "^(?:[，,：:、。\\s]+|请帮我|麻烦你?|请(?!假|款|示|教|客|购|求|柬|帖|愿|缨)你?|帮我|帮忙|记得|别忘了|提醒我|记一下|辛苦你|你好[，,]|早上好[，,]|(?:(?:日常|工作)?待办(?:事项)?|任务)[：:]|#{1,6}\\s+)");
     private static final Pattern PERIOD=Pattern.compile(
             "^(?:今天|明天|后天|下周[一二三四五六日天]?|周末|早上|上午|中午|下午(?!茶)|晚上|傍晚|凌晨)");
     private static final Pattern END=Pattern.compile("[。！？!?；;\\r\\n]|[，,]\\s*(?=谢谢|辛苦|地址[：:]|电话[：:]|联系人[：:])");

@@ -62,20 +62,28 @@ final class Dashboard {
                 today.getYear(),today.getMonthValue()-1,today.getDayOfMonth()).show();
     }
 
-    View build(List<TaskStore.Task> tasks,long now,Runnable daily,Runnable work,Runnable parcel,Runnable repeat,
+    private TextView notesNumber;
+    void showNoteCount(int count) {
+        notesNumber.setText(count < 0 ? "—" : Integer.toString(count));
+    }
+
+    View build(List<TaskStore.Task> tasks,long now,int noteCount,Runnable list,Runnable notes,Runnable parcel,Runnable repeat,
                Consumer<TaskStore.Task> open,Consumer<TaskStore.Task> complete){
         LinearLayout page=row(true);
         page.setGravity(Gravity.TOP);
         List<View> previews=new ArrayList<>();
         PageHeader head=new PageHeader(a);
-        LinearLayout title=row(true);title.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView brand=text("刺猬待办",23,INK,true);PageHeader.icon(brand,R.mipmap.ic_launcher);
-        title.addView(brand);
-        TextView dateLabel=text(today.format(DateTimeFormatter.ofPattern("M月d日　EEEE",Locale.CHINA)),13,MUTED,false);
-        dateLabel.setGravity(Gravity.CENTER);stack(title,dateLabel,3);head.title(title);
+        head.addView(icon(R.mipmap.ic_launcher),dp(30),dp(30));
+        LinearLayout dateTitle=row(false);
+        TextView dateLabel=text(today.format(DateTimeFormatter.ofPattern("M月d日",Locale.CHINA)),16,INK,false);
+        dateLabel.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        dateTitle.addView(dateLabel);
+        space(dateTitle,10);
+        dateTitle.addView(text(today.format(DateTimeFormatter.ofPattern("EEEE",Locale.CHINA)),15,MUTED,false));
+        head.title(dateTitle);
         ImageView cal=icon(R.drawable.ic_nav_daily);
-        cal.setColorFilter(INK);cal.setBackground(new android.graphics.drawable.InsetDrawable(new SoftSurface(cal,23,false),dp(1)));
-        pad(cal,12,12);
+        cal.setColorFilter(INK);
+        cal.setPadding(dp(16),dp(10),dp(4),dp(10));
         cal.setContentDescription("按日期查看待办");
         cal.setOnClickListener(v->chooseDate());
         head.addView(cal,dp(48),dp(48));
@@ -90,7 +98,7 @@ final class Dashboard {
         }
 
         List<TaskStore.Task> pending=new ArrayList<>(),late=new ArrayList<>();
-        int done=0,lateToday=0,personal=0,business=0;
+        int done=0,lateToday=0,openCount=0;
         for(TaskStore.Task task:tasks){
             boolean dueToday=task.due()!=null && today.equals(date(task.due()));
             if(TaskGroups.overdue(task.done(),task.due(),now)){
@@ -98,68 +106,79 @@ final class Dashboard {
                 if(dueToday)lateToday++;
                 continue;
             }
-            if(!task.done()){
-                if(task.category()==TaskCategory.WORK)business++;else personal++;
-            }
+            if(!task.done())openCount++;
             if(dueToday){
                 if(task.done())done++;else pending.add(task);
             }
         }
         pending.sort(Comparator.comparing(TaskStore.Task::due));
-        LinearLayout card=row(true);raised(card,26);pad(card,19,15);
-
-        card.setGravity(Gravity.TOP);
+        LinearLayout card=row(false);
+        card.setBaselineAligned(false);
+        card.setPadding(dp(6),dp(8),dp(16),dp(8));
+        raised(card,26);
         card.setOnClickListener(v->calendar.accept(today));
-        LinearLayout top=row(false),summary=row(true),number=row(false);
-        summary.addView(text("今日待办",20,INK,true));
-        number.setBaselineAligned(true);
-        number.addView(text(""+pending.size(),40,INK,true));
-        number.addView(text("  项待完成",13,MUTED,false));
-        summary.addView(number);flex(top,summary);
-        // Missing a deadline must not increase the completion percentage.
+
+        // Use the entire pending count even when only the next few rows fit.
         int total=done+pending.size()+lateToday;
-        top.addView(progress(total==0?0:Math.round(100f*done/total)),dp(80),dp(80));
-        stack(card,top,2);
+        int screenWidth=a.getResources().getConfiguration().screenWidthDp;
+        int dialSize=Math.max(60,Math.min(80,Math.round(screenWidth*.187f)));
+        LinearLayout summary=row(true);
+        summary.setGravity(Gravity.CENTER);
+        summary.addView(progress(pending.size(),done,total,dialSize),dp(dialSize),dp(dialSize));
+        TextView heading=text("今日待办",16,INK,true);
+        heading.setGravity(Gravity.CENTER);
+        heading.setMaxLines(1);
+        heading.setAutoSizeTextTypeUniformWithConfiguration(12,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        stack(summary,heading,10);
+        card.addView(summary,dp(dialSize+24),-2);
+
+        LinearLayout rows=row(true);
+        flex(card,rows);
         if(pending.isEmpty()){
             TextView empty=text(lateToday>0?"今日剩余事项请在「已超时待办」查看":done>0?"今天的待办已全部完成":"今天暂无待办",15,MUTED,false);
-            empty.setGravity(Gravity.CENTER);card.addView(empty,new LinearLayout.LayoutParams(-1,0,1));
+            empty.setGravity(Gravity.CENTER);
+            stack(rows,empty,0);
         }
         for(int i=0;i<Math.min(3,pending.size());i++){
             TaskStore.Task task=pending.get(i);
             if(i>0){
-                View divider=new View(a);divider.setBackgroundColor(0x22000000);
-                card.addView(divider,-1,1);previews.add(divider);
+                View divider=new View(a);
+                divider.setBackgroundColor(0x18000000);
+                LinearLayout.LayoutParams line=new LinearLayout.LayoutParams(-1,1);
+                line.leftMargin=dp(14);
+                rows.addView(divider,line);
+                previews.add(divider);
             }
             LinearLayout item=row(false);
-            item.setMinimumHeight(dp(51));
+            item.setBaselineAligned(false);
             View check=new View(a);
-            check.setBackground(new android.graphics.drawable.InsetDrawable(new SoftSurface(check,12,true),dp(12)));
+            check.setBackground(new android.graphics.drawable.InsetDrawable(new SoftSurface(check,10,true),dp(14)));
             check.setContentDescription("完成 "+task.display());
             check.setOnClickListener(v->complete.accept(task));
-            LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(dp(48),dp(48));
-            cp.leftMargin=-dp(12);
-            item.addView(check,cp);
-            TextView body=text(task.display(),15,INK,false);
-            body.setSingleLine();body.setEllipsize(TextUtils.TruncateAt.END);
-            flex(item,body);space(item,8);
-            String time=Instant.ofEpochMilli(task.due()).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"));
-            item.addView(text(time,15,INK,true));
+            item.addView(check,dp(48),dp(48));
+            TextView body=text(task.display(),15,INK,true);
+            body.setMaxLines(2);
+            body.setEllipsize(TextUtils.TruncateAt.END);
+            flex(item,body);
+            space(item,6);
+            item.addView(text(TaskGroups.clock(task.due(),zone),14,INK,true));
             item.setOnClickListener(v->open.accept(task));
-            stack(card,item,i==0?4:0);previews.add(item);
+            stack(rows,item,0);
+            previews.add(item);
         }
-        // Tapping the summary opens the full list when previews are limited.
         TextView more=text("查看全部 "+pending.size()+" 项  ›",13,MUTED,false);
-        more.setGravity(Gravity.CENTER);stack(card,more,2);
+        more.setGravity(Gravity.CENTER);
+        stack(rows,more,2);
         stack(page,card,23);
         LinearLayout pair=row(false);
-        flex(pair,category(R.drawable.home_daily,"日常待办",personal,daily));
+        flex(pair,category(R.drawable.home_tasks,a.getString(R.string.tasks),openCount,"项待完成",list));
         space(pair,18);
-        flex(pair,category(R.drawable.home_work,"工作待办",business,work));
+        flex(pair,category(R.drawable.home_notes,a.getString(R.string.notes),noteCount,"条笔记",notes));
         stack(page,pair,22);
         LinearLayout tools=row(false);
-        flex(tools,category(R.drawable.home_parcel,"快递待取",Utilities.count(a,false),parcel));
+        flex(tools,category(R.drawable.home_parcel,"快递待取",Utilities.count(a,false),"件待取",parcel));
         space(tools,18);
-        flex(tools,category(R.drawable.home_repeat,"固定提醒",Utilities.count(a,true),repeat));
+        flex(tools,category(R.drawable.home_repeat,"固定提醒",Utilities.count(a,true),"项已开启",repeat));
         stack(page,tools,20);
         LinearLayout bar=row(false);raised(bar,21);pad(bar,15,10);
         TextView lateCount=text(String.valueOf(late.size()),32,late.isEmpty()?MUTED:RED,true);
@@ -178,7 +197,7 @@ final class Dashboard {
             bar.addView(clear);
         }
         stack(page,bar,21);
-        return new HomeViewport(page,card,bar,previews,pending.size(),more);
+        return new HomeViewport(page,bar,previews,pending.size(),more);
     }
     private record Tile(View box,View body,View number,View art){}
     private final List<Tile> tiles=new ArrayList<>();
@@ -186,14 +205,14 @@ final class Dashboard {
     // The parent has already reserved system insets and the bottom navigation.
     // Measure real text (including permission warnings) before allocating preview rows.
     private final class HomeViewport extends FrameLayout {
-        final LinearLayout page,card,bar;
+        final LinearLayout page,bar;
         final List<View> previews;
         final int total;
         final TextView more;
         int lastW=-1,lastH=-1;
-        HomeViewport(LinearLayout page,LinearLayout card,LinearLayout bar,List<View> previews,int total,TextView more){
+        HomeViewport(LinearLayout page,LinearLayout bar,List<View> previews,int total,TextView more){
             super(a);
-            this.page=page;this.card=card;this.bar=bar;this.previews=previews;this.total=total;this.more=more;
+            this.page=page;this.bar=bar;this.previews=previews;this.total=total;this.more=more;
             addView(page);page.setPivotX(0);page.setPivotY(0);
         }
         void margin(View v,int gap){((LinearLayout.LayoutParams)v.getLayoutParams()).topMargin=dp(gap);}
@@ -201,7 +220,6 @@ final class Dashboard {
             int gap=10+level*3;
             page.setPadding(dp(20),0,dp(20),dp(gap));
             for(int i=0;i<page.getChildCount();i++)margin(page.getChildAt(i),gap);
-            pad(card,19,6+level*2);
             pad(bar,15,4+level);
             bar.setMinimumHeight(dp(50+4*level));
             for(Tile tile:tiles){
@@ -235,8 +253,6 @@ final class Dashboard {
                 return;
             }
             lastW=w;lastH=h;
-            LinearLayout.LayoutParams cp=(LinearLayout.LayoutParams)card.getLayoutParams();
-            cp.height=LayoutParams.WRAP_CONTENT;
             int rows=Math.min(3,total);
             // Choose the most rows that fit, then spend spare height on spacing.
             spacing(0);
@@ -244,21 +260,26 @@ final class Dashboard {
             while(natural(w)>h&&rows>0)preview(--rows);
             for(int level=4;level>=0;level--){
                 spacing(level);
-                if(natural(w)+dp(total==0?58:0)<=h)break;
+                if(natural(w)<=h)break;
             }
             int needed=natural(w);
             // Very short windows or enlarged system text can exceed even compact spacing.
             float scale=Math.min(1f,(float)h/Math.max(1,needed));
             int width=Math.round(w/scale),height=Math.round(h/scale);
             int used=natural(width);
-            cp.height=card.getMeasuredHeight()+Math.max(0,height-used);
+            // Spread extra room between modules, keeping the summary compact.
+            int extra=Math.max(0,height-used)/page.getChildCount();
+            for(int i=1;i<page.getChildCount();i++){
+                LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)page.getChildAt(i).getLayoutParams();
+                lp.topMargin+=extra;
+            }
             page.setScaleX(scale);page.setScaleY(scale);
             page.forceLayout();
             page.measure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(height,MeasureSpec.EXACTLY));
         }
     }
-    private View category(int res,String label,int n,Runnable click){
+    private View category(int res,String label,int n,String unit,Runnable click){
         LinearLayout box=row(true),top=row(false);
         raised(box,26);
         box.setPadding(dp(18),dp(17),dp(13),dp(16));
@@ -267,8 +288,10 @@ final class Dashboard {
         stack(box,top,0);
 
         LinearLayout body=row(false),counts=row(true);
-        counts.addView(categoryNumber(n),-1,dp(67));
-        TextView caption=text(res==R.drawable.home_parcel?"件待取":res==R.drawable.home_repeat?"项已开启":"项待完成",12,MUTED,false);
+        TextView number=categoryNumber(n);
+        if(res==R.drawable.home_notes)notesNumber=number;
+        counts.addView(number,-1,dp(67));
+        TextView caption=text(unit,12,MUTED,false);
         stack(counts,caption,1);
         flex(body,counts);
         ImageView art=icon(res);
@@ -279,7 +302,7 @@ final class Dashboard {
         // Align visible ink, accounting for the different bottom insets in the 64-unit vectors.
 
         caption.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            float iconInset=art.getHeight()*(res==R.drawable.home_daily?7.5f:10f)/64f;
+            float iconInset=art.getHeight()*10f/64f;
             Rect ink=new Rect();
             String labelText=caption.getText().toString();
             caption.getPaint().getTextBounds(labelText,0,labelText.length(),ink);
@@ -293,23 +316,23 @@ final class Dashboard {
     }
     private TextView categoryNumber(int count){
         final int maxSize=38;
-        TextView value=text(String.valueOf(count),maxSize,INK,true);
+        TextView value=text(count < 0 ? "—" : String.valueOf(count),maxSize,INK,true);
         value.setMaxLines(1);
         value.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         value.setAutoSizeTextTypeUniformWithConfiguration(14,maxSize,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
         return value;
     }
-    private View progress(int percent){
+    private View progress(int remaining,int done,int total,int size){
         FrameLayout dial=new FrameLayout(a);
-        dial.setBackground(new SoftSurface(dial,40,true));
+        dial.setBackground(new SoftSurface(dial,size/2,true));
         dial.addView(new View(a){
             final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas c){
-                float mid=getWidth()/2f, radius=mid-dp(10);
-                pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(dp(7));
+                float mid=getWidth()/2f, radius=mid*.8f;
+                pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(mid*.14f);
                 pen.setColor(0xffd6ddd5);c.drawCircle(mid,mid,radius,pen);
                 pen.setColor(ThemeUi.OLIVE);
-                c.drawArc(mid-radius,mid-radius,mid+radius,mid+radius,-90,percent*3.6f,false,pen);
+                if(total>0)c.drawArc(mid-radius,mid-radius,mid+radius,mid+radius,-90,360f*done/total,false,pen);
 
                 // Cast the centre disc shadow across the track, behind both labels.
                 float disc = radius - pen.getStrokeWidth() / 2f;
@@ -323,19 +346,17 @@ final class Dashboard {
             }
         });
         LinearLayout center=row(true);center.setGravity(Gravity.CENTER);
-        TextView value=text(percent+"%",18,INK,true);
-        // Size both labels relative to the fixed dial so vendor font metrics
-        // cannot independently shrink one line or push the caption off centre.
-        value.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,18);
-        value.setSingleLine();
+        TextView value=text(String.valueOf(remaining),25,INK,true);
+        value.setMaxLines(1);
         value.setGravity(Gravity.CENTER);
-        center.addView(value,-1,-2);
-        TextView caption=text("已完成",10,MUTED,false);
+        value.setAutoSizeTextTypeUniformWithConfiguration(10,Math.round(size*.35f),1,android.util.TypedValue.COMPLEX_UNIT_DIP);
+        center.addView(value,-1,dp(Math.round(size*.42f)));
+        TextView caption=text("待办项",10,MUTED,false);
         caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,10);
         caption.setGravity(Gravity.CENTER);
-        caption.setSingleLine();
         center.addView(caption,-1,-2);
-        dial.addView(center,new FrameLayout.LayoutParams(dp(56),dp(56),Gravity.CENTER));
+        int inner=dp(Math.round(size*.70f));
+        dial.addView(center,new FrameLayout.LayoutParams(inner,inner,Gravity.CENTER));
         return dial;
     }
     private TextView action(String s,int color){

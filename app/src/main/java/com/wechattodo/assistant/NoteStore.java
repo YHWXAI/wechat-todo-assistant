@@ -19,7 +19,19 @@ final class NoteStore extends SQLiteOpenHelper {
     private static final String KEY = "hedge.notes.v1";
     private NoteCipher cipher;
     private final Context context;
-    NoteStore(Context c){super(c,"notes.db",null,4);context=c.getApplicationContext();}
+    private static final String DATABASE = "notes.db";
+    NoteStore(Context c){super(c,DATABASE,null,4);context=c.getApplicationContext();}
+
+    // The home tile needs only a count. Never initialize keys, migrate or decrypt notes here.
+    static int count(Context context) {
+        java.io.File file = context.getDatabasePath(DATABASE);
+        if (!file.isFile()) return 0;
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(), null, SQLiteDatabase.OPEN_READONLY)) {
+            return (int) android.database.DatabaseUtils.queryNumEntries(db, "notes");
+        } catch (SQLiteException unavailable) {
+            return -1;
+        }
+    }
     @Override public void onOpen(SQLiteDatabase db) {
         cipher = NoteCipher.open(KEY, false);
     }

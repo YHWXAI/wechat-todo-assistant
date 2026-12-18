@@ -24,8 +24,8 @@ final class BottomNavigation extends FrameLayout {
     private static final int INACTIVE = 0xff606d66;
 
     enum Tab {
-        HOME(R.string.nav_home, R.drawable.ic_nav_home), DAILY(R.string.nav_daily, R.drawable.ic_nav_daily),
-        WORK(R.string.nav_work, R.drawable.ic_nav_work), SETTINGS(R.string.settings_title, R.drawable.ic_nav_settings),
+        HOME(R.string.nav_home, R.drawable.ic_nav_home), TASKS(R.string.tasks, R.drawable.home_tasks),
+        SETTINGS(R.string.settings_title, R.drawable.ic_nav_settings),
         // Home shortcuts share the list frame without adding more bottom bar buttons.
         PARCEL(R.string.parcel_title,R.drawable.home_parcel), REPEAT(R.string.repeat_title,R.drawable.home_repeat),
         NOTES(R.string.notes,R.drawable.nav_notes), TIMER(R.string.timer,R.drawable.nav_timer);
@@ -91,11 +91,10 @@ final class BottomNavigation extends FrameLayout {
         android.widget.PopupWindow popup=new android.widget.PopupWindow(menu,dp(188),LayoutParams.WRAP_CONTENT,true);
         GradientDrawable bg=new GradientDrawable();bg.setColor(0xfff5f8f5);bg.setCornerRadius(dp(22));
         popup.setBackgroundDrawable(bg);popup.setElevation(dp(12));popup.setOutsideTouchable(true);
-        for(Tab t:new Tab[]{Tab.DAILY,Tab.WORK,Tab.REPEAT,Tab.TIMER,Tab.NOTES}){
-            TextView v=new TextView(c);v.setText(t==Tab.DAILY?"日常待办":t==Tab.WORK?"工作待办":c.getString(t.label));
+        for(Tab t:new Tab[]{Tab.TASKS,Tab.NOTES,Tab.REPEAT,Tab.TIMER}){
+            TextView v=new TextView(c);v.setText(t.label);
             v.setTextSize(17);v.setTextColor(ThemeUi.INK);v.setTypeface(Typeface.DEFAULT_BOLD);v.setGravity(Gravity.CENTER_VERTICAL);
-            int icon=switch(t){case DAILY->R.drawable.home_daily;case WORK->R.drawable.home_work;default->t.icon;};
-            var d=c.getDrawable(icon);d.setBounds(0,0,dp(27),dp(27));v.setCompoundDrawables(d,null,null,null);
+            var d=c.getDrawable(t==Tab.NOTES ? R.drawable.home_notes : t.icon);d.setBounds(0,0,dp(27),dp(27));v.setCompoundDrawables(d,null,null,null);
             v.setCompoundDrawablePadding(dp(15));v.setPadding(dp(16),0,0,0);
             v.setOnClickListener(x->{popup.dismiss();pick.accept(t);});menu.addView(v,-1,dp(54));
         }

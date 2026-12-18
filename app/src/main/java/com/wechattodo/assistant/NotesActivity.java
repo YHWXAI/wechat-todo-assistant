@@ -83,7 +83,7 @@ public final class NotesActivity extends Activity {
     static void open(Activity a,String body,String subject,String source,long time,TaskStore.Task task){
         Draft d=new Draft();d.body=body;d.source=source;d.time=time;d.sharedSubject=subject;
         d.title=task==null?new ImportText(body,subject).title():Objects.toString(task.title(),"");
-        if(task!=null){d.originalBody=body;d.initialText=d.body=TaskText.editable(d.title,body);d.id=task.id();d.task=true;d.due=task.due();d.category=task.category()==TaskCategory.WORK?"工作":"日常";}
+        if(task!=null){d.originalBody=body;d.initialText=d.body=TaskText.editable(d.title,body);d.id=task.id();d.task=true;d.due=task.due();}
         String key=UUID.randomUUID().toString();incoming.put(key,d);
         a.startActivityForResult(new Intent(a,NotesActivity.class).putExtra("draft",key),710);
     }
@@ -129,7 +129,7 @@ public final class NotesActivity extends Activity {
             if(create!=null){
                 Draft d=state.draft=new Draft();d.task=!create.equals("NOTES");
                 if(d.task){
-                    d.source=TaskStore.MANUAL_SOURCE;d.category=create.equals("WORK")?"工作":"日常";
+                    d.source=TaskStore.MANUAL_SOURCE;
                     String day=getIntent().getStringExtra("day");
                     if(day!=null)d.due=LocalDate.parse(day).atTime(18,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
                 }
@@ -149,7 +149,7 @@ public final class NotesActivity extends Activity {
             else route("new:"+t.name());
         })));
         nav.enabled(false);
-        nav.select(Tab.NOTES);root.addView(nav,M,nav.heightWithInset(0));setContentView(root);
+        nav.select(state.draft!=null && state.draft.task ? Tab.TASKS : Tab.NOTES);root.addView(nav,M,nav.heightWithInset(0));setContentView(root);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0,this::back);
         if(state.choosing)choose();else enter();
         if (opening) waitForInitialContent(root);
@@ -169,7 +169,7 @@ public final class NotesActivity extends Activity {
     }
     void route(String s){setResult(RESULT_OK,new Intent().putExtra("route",s));finish();}
     private EditorValues.Text values(Draft d){
-        return new EditorValues.Text(d.title,d.body,category(d),d.pinned,d.due,d.photos.snapshot());
+        return new EditorValues.Text(d.title,d.body,d.task?null:noteCategory(d),d.pinned,d.due,d.photos.snapshot());
     }
     void discard(Runnable next){
         Draft draft=state.draft;
@@ -248,11 +248,10 @@ public final class NotesActivity extends Activity {
         modal=new Builder(this).setView(l).setOnCancelListener(x->finish()).show();
     }
     void line(LinearLayout l){View v=new View(this);v.setBackgroundColor(0xffd7dfd9);l.addView(v,M,Math.max(1,dp(1)));}
-    String category(Draft d){
+    String noteCategory(Draft d){
         if(d.category!=null)return d.category;
         String text=d.title+"\n"+d.body;
-        String kind=ImportText.category(text,d.task);
-        if(d.task)return kind.equals("工作")||TaskCategory.classify(text,TaskStore.MANUAL_SOURCE)==TaskCategory.WORK?"工作":"日常";
+        String kind=ImportText.noteCategory(text);
         for(var entry:categories.entrySet())if(entry.getValue().isEmpty()&&text.contains(entry.getKey()))return entry.getKey();
         for(var entry:categories.entrySet())if(kind.equals(entry.getValue()))return entry.getKey();
         return "未分类";
@@ -329,31 +328,15 @@ public final class NotesActivity extends Activity {
     void editor(){
         Draft d=state.draft;categories=d.task?Map.of():store.categories();page.removeAllViews();
         editorLayout.editing(true);
+        nav.select(d.task ? Tab.TASKS : Tab.NOTES);
         nav.enabled(false);PageHeader header=new PageHeader(this);addBack(header,"返回",this::back);
-        TextView heading=text("",21,true);header.title(heading);page.addView(header,M,dp(50));
+        TextView heading=text((d.id==0?"新建":"编辑")+(d.task?"待办":"笔记"),21,true);header.title(heading);page.addView(header,M,dp(50));
         View photos=d.photos.strip(this,(d.task?"t":"n")+d.id,()->{});
         if(d.initial==null)d.initial=values(d);
         String storage = !d.task && CloudSync.notesEnabled(this) ? "同步至云端" : "保存在本机";
         TextView source=text(d.source.isEmpty()?storage:d.source,12,false);source.setGravity(Gravity.END);source.setTextColor(MUTED);
-        TextView pick=action("",()->{});GradientDrawable bg=new GradientDrawable();bg.setColor(0xffe1e9d1);bg.setCornerRadius(dp(12));pick.setBackground(new InsetDrawable(bg,0,dp(2),0,dp(2)));
-        pick.setMaxLines(1);pick.setEllipsize(TextUtils.TruncateAt.END);
-        pick.setPadding(dp(10),0,dp(10),0);
-        pick.setMinimumHeight(dp(48));
-        pick.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,R.drawable.ic_sort_dropdown,0);
-        pick.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(GREEN));
-        pick.setCompoundDrawablePadding(dp(5));
-        Runnable update=()->{
-            String category=category(d);
-            if(!category.contentEquals(pick.getText())){
-                pick.setText(category);
-                pick.setContentDescription(getString(R.string.note_category_label,category));
-                pick.setTooltipText(category);
-            }
-            String kind=d.task?(TaskStore.MANUAL_SOURCE.equals(d.source)?category:"")+"待办":"笔记";
-            String label=(d.id==0?"新建":"编辑")+kind;
-            if(!label.contentEquals(heading.getText()))heading.setText(label);
-        };
-        update.run();
+        NoteToolbar toolbar = d.task ? null : noteToolbar(d);
+        Runnable update = toolbar == null ? () -> {} : toolbar.update();
         EditText body=field(d.task?"要做什么？":"记下想保存的内容…",d.body,d.task?18:16,false,s->{d.body=s;update.run();});
         body.setGravity(Gravity.TOP|Gravity.START);body.setLineSpacing(dp(4),1);body.setVerticalScrollBarEnabled(true);
         View photoAction=d.photos.shortcut(header);
@@ -383,82 +366,18 @@ public final class NotesActivity extends Activity {
         card.setClipToPadding(false);
         soft(card,22);card.setPadding(dp(18),dp(12),dp(18),dp(8));
         var lp=new LinearLayout.LayoutParams(M,0,1);lp.setMargins(0,dp(16),0,dp(d.task?16:20));page.addView(card,lp);
-        if(d.task){
-            LinearLayout meta=box(true);
-            meta.addView(pick);
+        if (!d.task || !TaskStore.MANUAL_SOURCE.equals(d.source)) {
             source.setSingleLine(true);
             source.setEllipsize(TextUtils.TruncateAt.END);
-            source.setPadding(dp(10),0,0,0);
-            grow(meta,source);
-            card.addView(meta,M,W);
-        }else card.addView(source,M,W);
+            card.addView(source,M,W);
+        }
         if(!d.task){
             EditText title=field("标题（选填）",d.title,21,true,s->{d.title=s;update.run();});
             title.setTypeface(Typeface.DEFAULT_BOLD);card.addView(title,M,dp(54));line(card);
         }
         card.addView(body,new LinearLayout.LayoutParams(M,0,1));
         card.addView(photos,M,W);
-        LinearLayout foot=new LinearLayout(this){
-            @Override protected void onMeasure(int ws,int hs){
-                // Keep the actions in one row. Only the category name may be abbreviated.
-                int width=MeasureSpec.getSize(ws);
-                int used=0;
-                for(int i=0;i<getChildCount();i++){
-                    if(getChildAt(i) instanceof TextView action && action!=pick){
-                        int limit=Math.max(dp(48),width/3);
-                        if(action.getMaxWidth()!=limit)action.setMaxWidth(limit);
-                        action.measure(MeasureSpec.makeMeasureSpec(limit,MeasureSpec.AT_MOST),hs);
-                        used+=action.getMeasuredWidth();
-                    }
-                }
-                int available=Math.max(dp(48),width-used-dp(4));
-                if(pick.getMaxWidth()!=available)pick.setMaxWidth(available);
-                super.onMeasure(ws,hs);
-            }
-        };
-        foot.setGravity(Gravity.CENTER_VERTICAL);
-        if(!d.task&&d.source.isEmpty()){
-            TextView pin=toolbarAction(d.pinned?"取消置顶":"置顶",()->{});
-            pin.setOnClickListener(v->{d.pinned=!d.pinned;pin.setText(d.pinned?"取消置顶":"置顶");});foot.addView(pin);
-        }
-        grow(foot,new View(this));
-        if(!d.task&&d.id!=0)foot.addView(toolbarAction("复制正文",()->copy(new Note(0,d.title,d.body,category(d),false,0))));
-        if(!d.task)foot.addView(pick);
-        pick.setOnClickListener(v->{
-            LinearLayout choices=box(false);choices.setPadding(dp(5),dp(5),dp(5),dp(5));
-            GradientDrawable surface=new GradientDrawable();surface.setColor(0xfff8faf7);surface.setCornerRadius(dp(18));
-            int screen=getWindow().getDecorView().getWidth();
-            int maxWidth=screen-dp(32),width=dp(128);
-            menu=new PopupWindow(choices,width,W,true);menu.setBackgroundDrawable(surface);
-            menu.setElevation(dp(8));menu.setOutsideTouchable(true);
-            String[] choicesList=d.task?new String[]{"日常","工作"}:categories.keySet().toArray(new String[0]);
-            for(String c:choicesList){
-                boolean selected=c.equals(category(d));
-                TextView option=action(c,()->{d.category=c;update.run();menu.dismiss();});
-                option.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);option.setPadding(dp(13),dp(6),dp(10),dp(6));
-                option.setSelected(selected);
-                if(selected)option.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,R.drawable.action_check,0);
-                width=Math.max(width,(int)Math.ceil(option.getPaint().measureText(c))+dp(62));
-                if(selected)option.setBackground(bg.getConstantState().newDrawable());
-                else option.setTextColor(INK);
-                choices.addView(option,M,W);
-            }
-            width=Math.min(maxWidth,width);
-            menu.setWidth(width);
-            if(d.task){
-                menu.showAsDropDown(pick,0,dp(4));
-                return;
-            }
-            int[] pos=new int[2];pick.getLocationInWindow(pos);
-            choices.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
-            int height=Math.min(choices.getMeasuredHeight(),Math.max(dp(96),pos[1]-dp(40)));
-            ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.addView(choices);menu.setContentView(scroll);menu.setHeight(height);
-            int x=pick.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL?pos[0]:pos[0]+pick.getWidth()-width;
-            menu.showAtLocation(pick,Gravity.TOP|Gravity.LEFT,Math.max(dp(16),Math.min(x,screen-width-dp(16))),
-                    Math.max(dp(8),pos[1]-height-dp(6)));
-        });
-        if(!d.task){line(card);card.addView(foot,M,dp(56));}
+        if(toolbar!=null){line(card);card.addView(toolbar.row(),M,dp(56));}
         TextView save=action("完成",()->{
             if(!d.photos.ready(this))return;
             if(d.body.isBlank()&&(d.task||d.title.isBlank())&&d.photos.empty()){body.setError("请输入内容或添加图片");return;}
@@ -468,21 +387,20 @@ public final class NotesActivity extends Activity {
             }
             if(d.task){
                 if(d.due!=null&&d.due<=System.currentTimeMillis()&&d.id==0){Toast.makeText(this,"请选择未来的提醒时间或清除时间",Toast.LENGTH_SHORT).show();return;}
-                boolean work=category(d).equals("工作");
-                // Changing only time, category or photos must preserve legacy text verbatim.
+                // Changing only time or photos must preserve legacy text verbatim.
                 boolean unchanged=d.body.equals(d.initialText);
                 String savedBody=unchanged?d.originalBody:d.body;
                 String name=unchanged&&!d.title.isBlank()?d.title:TaskText.title(savedBody);
                 if(name.equals("查看链接")&&d.sharedSubject!=null&&!d.sharedSubject.isBlank())
                     name=new ImportText(savedBody,d.sharedSubject).title();
-                try{d.id=TaskStore.get(this).importTask(d.id,d.source,name,savedBody,d.due,work?TaskCategory.WORK:TaskCategory.DAILY);}
+                try{d.id=TaskStore.get(this).importTask(d.id,d.source,name,savedBody,d.due);}
                 catch(RuntimeException error){Toast.makeText(this,"待办未保存，请检查记录或存储空间",Toast.LENGTH_LONG).show();return;}
                 if(!d.photos.save(this,"t"+d.id))return;
                 if(d.due!=null)Reminders.warnIfUnavailable(this,Reminders.CHANNEL);
-                Reminders.scheduleNext(this);TaskStore.signalChange(this);route(work?"WORK":"DAILY");
+                Reminders.scheduleNext(this);TaskStore.signalChange(this);route(Tab.TASKS.name());
             }else{
                 String name=d.title.isBlank()?(d.body.isBlank()?"图片笔记":new ImportText(d.body,null).title()):d.title.strip();
-                String savedCategory=category(d);
+                String savedCategory=noteCategory(d);
                 try{d.id=store.save(new Note(d.id,name,d.body,savedCategory,d.pinned,0));}
                 catch(RuntimeException error){Toast.makeText(this,"笔记未保存，请稍后重试",Toast.LENGTH_LONG).show();return;}
                 if(!d.photos.save(this,"n"+d.id))return;
@@ -506,6 +424,82 @@ public final class NotesActivity extends Activity {
             editor();
         });
     }
+    private record NoteToolbar(LinearLayout row, Runnable update) {}
+    private NoteToolbar noteToolbar(Draft d) {
+        TextView pick=action("",()->{});GradientDrawable bg=new GradientDrawable();bg.setColor(0xffe1e9d1);bg.setCornerRadius(dp(12));pick.setBackground(new InsetDrawable(bg,0,dp(2),0,dp(2)));
+        pick.setMaxLines(1);pick.setEllipsize(TextUtils.TruncateAt.END);
+        pick.setPadding(dp(10),0,dp(10),0);
+        pick.setMinimumHeight(dp(48));
+        pick.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,R.drawable.ic_sort_dropdown,0);
+        pick.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(GREEN));
+        pick.setCompoundDrawablePadding(dp(5));
+        Runnable update=()->{
+            String category=noteCategory(d);
+            if(!category.contentEquals(pick.getText())){
+                pick.setText(category);
+                pick.setContentDescription(getString(R.string.note_category_label,category));
+                pick.setTooltipText(category);
+            }
+        };
+        update.run();
+        LinearLayout foot=new LinearLayout(this){
+            @Override protected void onMeasure(int ws,int hs){
+                // Keep the actions in one row. Only the category name may be abbreviated.
+                int width=MeasureSpec.getSize(ws);
+                int used=0;
+                for(int i=0;i<getChildCount();i++){
+                    if(getChildAt(i) instanceof TextView action && action!=pick){
+                        int limit=Math.max(dp(48),width/3);
+                        if(action.getMaxWidth()!=limit)action.setMaxWidth(limit);
+                        action.measure(MeasureSpec.makeMeasureSpec(limit,MeasureSpec.AT_MOST),hs);
+                        used+=action.getMeasuredWidth();
+                    }
+                }
+                int available=Math.max(dp(48),width-used-dp(4));
+                if(pick.getMaxWidth()!=available)pick.setMaxWidth(available);
+                super.onMeasure(ws,hs);
+            }
+        };
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        if(d.source.isEmpty()){
+            TextView pin=toolbarAction(d.pinned?"取消置顶":"置顶",()->{});
+            pin.setOnClickListener(v->{d.pinned=!d.pinned;pin.setText(d.pinned?"取消置顶":"置顶");});foot.addView(pin);
+        }
+        grow(foot,new View(this));
+        if(d.id!=0)foot.addView(toolbarAction("复制正文",()->copy(new Note(0,d.title,d.body,noteCategory(d),false,0))));
+        foot.addView(pick);
+        pick.setOnClickListener(v->{
+            LinearLayout choices=box(false);choices.setPadding(dp(5),dp(5),dp(5),dp(5));
+            GradientDrawable surface=new GradientDrawable();surface.setColor(0xfff8faf7);surface.setCornerRadius(dp(18));
+            int screen=getWindow().getDecorView().getWidth();
+            int maxWidth=screen-dp(32),width=dp(128);
+            menu=new PopupWindow(choices,width,W,true);menu.setBackgroundDrawable(surface);
+            menu.setElevation(dp(8));menu.setOutsideTouchable(true);
+            for(String c:categories.keySet()){
+                boolean selected=c.equals(noteCategory(d));
+                TextView option=action(c,()->{d.category=c;update.run();menu.dismiss();});
+                option.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);option.setPadding(dp(13),dp(6),dp(10),dp(6));
+                option.setSelected(selected);
+                if(selected)option.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,R.drawable.action_check,0);
+                width=Math.max(width,(int)Math.ceil(option.getPaint().measureText(c))+dp(62));
+                if(selected)option.setBackground(bg.getConstantState().newDrawable());
+                else option.setTextColor(INK);
+                choices.addView(option,M,W);
+            }
+            width=Math.min(maxWidth,width);
+            menu.setWidth(width);
+            int[] pos=new int[2];pick.getLocationInWindow(pos);
+            choices.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+            int height=Math.min(choices.getMeasuredHeight(),Math.max(dp(96),pos[1]-dp(40)));
+            ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.addView(choices);menu.setContentView(scroll);menu.setHeight(height);
+            int x=pick.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL?pos[0]:pos[0]+pick.getWidth()-width;
+            menu.showAtLocation(pick,Gravity.TOP|Gravity.LEFT,Math.max(dp(16),Math.min(x,screen-width-dp(16))),
+                    Math.max(dp(8),pos[1]-height-dp(6)));
+        });
+        return new NoteToolbar(foot,update);
+    }
+
     void manage(){
         LinearLayout l=box(false);l.setPadding(dp(20),0,dp(20),dp(10));
         ArrayList<String> names=new ArrayList<>(store.categories().keySet());names.remove("未分类");
@@ -599,6 +593,7 @@ public final class NotesActivity extends Activity {
     void list(){
         page.removeAllViews();
         editorLayout.editing(false);
+        nav.select(Tab.NOTES);
         nav.enabled(true);
         PageHeader head=new PageHeader(this);
         TextView label=text("笔记",23,true);PageHeader.icon(label,R.drawable.nav_notes);head.title(label);

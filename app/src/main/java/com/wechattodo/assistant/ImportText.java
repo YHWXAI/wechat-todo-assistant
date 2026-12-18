@@ -23,10 +23,10 @@ record ImportText(String body, String subject) {
         return shortText(action.isEmpty()?first:action);
     }
     private static boolean has(String s,String regex){return Pattern.compile(regex).matcher(s).find();}
-    static String category(String text,boolean task){
-        if(!task&&has(text,"灵感|构思|创意|想法|试试|尝试|设计思路|新点子"))return "灵感";
+    static String noteCategory(String text){
+        if(has(text,"灵感|构思|创意|想法|试试|尝试|设计思路|新点子"))return "灵感";
         if(has(text,"报价|开票|税号|客户|供应商|项目|合同|会议|周报|包装设计|工作|样品|设计稿|发票|订单|办公|同事"))return "工作";
-        if(has(text,"家里|收货|收件人|买菜|牛奶|药店|医院|物业|超市|洗车|旅行|购物|快递|家庭|取药|家人|房租|水电费"))return task?"日常":"生活";
-        return task?"日常":"未分类";
+        if(has(text,"家里|收货|收件人|买菜|牛奶|药店|医院|物业|超市|洗车|旅行|购物|快递|家庭|取药|家人|房租|水电费"))return "生活";
+        return "未分类";
     }
 }

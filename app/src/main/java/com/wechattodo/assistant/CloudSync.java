@@ -264,7 +264,7 @@ final class CloudSync {
                         }
                         continue;
                     }
-                    if (entry != null && hash(item).equals(entry.hash())) continue;
+                    if (entry != null && sameContent(item, entry.hash())) continue;
                     var photos = CloudData.photoIds(item.data());
                     for (String image : photos) {
                         if (mode == Mode.AUTO && !enabled(context)) return new Result(changed, !conflicts.isEmpty());
@@ -316,11 +316,11 @@ final class CloudSync {
                     if (entry != null && revision <= entry.revision() && (!deleted || existing == null)) continue;
                     var incoming = new CloudData.Item(id, kind, deleted ? null : remote.getJSONObject("data"));
                     String incomingHash = hash(incoming);
-                    if (existing != null && incomingHash.equals(hash(existing))) {
+                    if (existing != null && sameContent(existing, incomingHash)) {
                         remember(db, id, kind, revision, incomingHash);
                         continue;
                     }
-                    if (!deleted && ((existing != null && (entry == null || !hash(existing).equals(entry.hash())))
+                    if (!deleted && ((existing != null && (entry == null || !sameContent(existing, entry.hash())))
                             || (existing == null && entry != null && !entry.hash().isEmpty()))) {
                         conflicts.add(id);
                         continue;
@@ -384,6 +384,15 @@ final class CloudSync {
         if (item.data() != null) body.put("data", item.data());
         var reply = backup.put(item.id(), body);
         remember(db, item.id(), item.kind(), reply.getLong("revision"), hash(item));
+    }
+
+    // A previous client included its inferred label in the saved digest. Never treat
+    // removing that label as an edit, an upload or a conflict with another device.
+    static boolean sameContent(CloudData.Item local, String digest) throws Exception {
+        if (hash(local).equals(digest)) return true;
+        if (!"task".equals(local.kind()) || local.data() == null || digest.isEmpty()) return false;
+        JSONObject previous = new JSONObject(local.data().toString()).put("category", "WORK");
+        return hash(new CloudData.Item(local.id(), local.kind(), previous)).equals(digest);
     }
 
     private static String hash(CloudData.Item item) throws Exception {

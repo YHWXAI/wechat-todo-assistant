@@ -453,11 +453,6 @@ final class TaskRules {
                 && (FLEXIBLE_TIMING.matcher(text).find() || text.contains("下次") && text.startsWith("请你留意"));
     }
 
-    static String classificationText(String message) {
-        Match match = assess(message, true).match();
-        return match == null ? stripQuotedText(normalize(message)) : match.clause();
-    }
-
     // Remove only complete non-assignments. Keep independent requests and the addressing
     // prefix so removing a sentence cannot turn a request to another person into ours.
     static String assignmentText(String message, boolean attendanceService) {

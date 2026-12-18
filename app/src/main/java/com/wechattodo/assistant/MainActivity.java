@@ -67,7 +67,7 @@ public final class MainActivity extends Activity {
     private static final int INK = SoftSurface.INK;
     private static final int SUBTLE = 0xFF475D55;
     private static final int GREEN = ThemeUi.GREEN;
-    private static final String SELECTED_TAB = "selected_tab";
+    private static final String SELECTED_TAB = "selected_tab_name";
     private static final String EXPANDED_TASK = "expanded_task";
     static SharedPreferences personalSettings(Context context) {
         return context.getSharedPreferences("MainActivity", MODE_PRIVATE);
@@ -116,6 +116,7 @@ public final class MainActivity extends Activity {
     private TextView taskTitle;
     private TaskListScrollView taskScroll;
     private FrameLayout homeViewport;
+    private int noteCount = -1;
     private TextView listenerState, listenerHint, groupState, notificationState;
     private LinearLayout notificationDetails;
     private android.widget.ImageView notificationArrow;
@@ -192,9 +193,7 @@ public final class MainActivity extends Activity {
             controller.setSystemBarsAppearance(lightBars,lightBars);
         }
         if (savedState != null) {
-            int index = savedState.getInt(SELECTED_TAB);
-            Tab[] tabs = Tab.values();
-            if (index >= 0 && index < tabs.length) selectTab(tabs[index]);
+            selectTab(Tab.valueOf(savedState.getString(SELECTED_TAB, Tab.HOME.name())));
             showSetting(savedState.getInt("settingsPage",0));
             String day=savedState.getString("day");
             if(day!=null || savedState.getBoolean("late")) openList(day==null?null:LocalDate.parse(day),NO_EXPANDED_TASK);
@@ -626,10 +625,10 @@ public final class MainActivity extends Activity {
             return;
         }
         String title = overdue ? "已超时" : day != null ? day.format(java.time.format.DateTimeFormatter.ofPattern("yyyy年M月d日"))
-                : utilityPage()?getString(tab.label):getString(tab == Tab.DAILY ? R.string.daily_tasks : tab == Tab.WORK ? R.string.work_tasks : R.string.app_name);
+                : getString(tab == Tab.HOME ? R.string.app_name : tab.label);
         taskTitle.setText(title);
         taskHeader.getChildAt(0).setVisibility(View.VISIBLE);
-        PageHeader.icon(taskTitle,tab==Tab.HOME?0:utilityPage()?tab.icon:tab==Tab.WORK?R.drawable.home_work:R.drawable.home_daily);
+        PageHeader.icon(taskTitle, tab == Tab.HOME ? 0 : tab.icon);
         taskSort.setVisibility(utilityPage()?View.GONE:View.VISIBLE);
         taskPage.setAccessibilityPaneTitle(title);
         expandedTaskId = expanded;
@@ -643,7 +642,7 @@ public final class MainActivity extends Activity {
     }
 
     private void createHere(){
-        if(selectedTab==Tab.DAILY||selectedTab==Tab.WORK||selectedTab==Tab.REPEAT)create(selectedTab);
+        if(selectedTab==Tab.TASKS||selectedTab==Tab.REPEAT)create(selectedTab);
         else navigation.choose(this::create);
     }
     private void create(Tab t){
@@ -651,23 +650,6 @@ public final class MainActivity extends Activity {
         Intent intent=new Intent(this,NotesActivity.class).putExtra("create",t.name());
         if(selectedDay!=null)intent.putExtra("day",selectedDay.toString());
         startActivityForResult(intent,710);
-    }
-    private void addManualTask() {
-        TaskCategory preferred = selectedTab == Tab.DAILY ? TaskCategory.DAILY
-                : selectedTab == Tab.WORK ? TaskCategory.WORK : null;
-        new ManualTaskDialog(this).show(preferred, this::saveManualTask);
-    }
-
-    private void saveManualTask(ManualTaskDialog.Entry entry) {
-        TaskStore.get(this).addManual(entry.body(), entry.due(), entry.category());
-        Reminders.scheduleNext(this);
-        TaskCategory category = entry.category() == null ? TaskCategory.classify(entry.body(), TaskStore.MANUAL_SOURCE)
-                : entry.category();
-        Tab taskTab = category == TaskCategory.WORK ? Tab.WORK : Tab.DAILY;
-        if (selectedTab != Tab.HOME && selectedTab != taskTab) selectTab(taskTab);
-        else if (selectedTab == Tab.HOME && !dashboard()) selectTab(Tab.HOME);
-        else showTasks();
-        Toast.makeText(this, R.string.manual_saved, Toast.LENGTH_SHORT).show();
     }
 
     @Override
@@ -679,7 +661,7 @@ public final class MainActivity extends Activity {
         state.putBoolean("late",viewingOverdue);
         state.putInt("settingsPage",settingsIndex);
         state.putBoolean("completedVisible",completedVisible);
-        state.putInt(SELECTED_TAB, selectedTab.ordinal());
+        state.putString(SELECTED_TAB, selectedTab.name());
         state.putLong(EXPANDED_TASK, expandedTaskId);
     }
 
@@ -953,9 +935,18 @@ public final class MainActivity extends Activity {
             Dashboard home=new Dashboard(this,renderedAt,this::showTasks,day->openList(day,NO_EXPANDED_TASK),
                     ()->openList(null,NO_EXPANDED_TASK));
             home.warningAction=this::resolveReminderIssue;
-            homeViewport.addView(home.build(visible,now,()->selectTab(Tab.DAILY),()->selectTab(Tab.WORK),
+            homeViewport.addView(home.build(visible,now,noteCount,()->selectTab(Tab.TASKS),()->selectTab(Tab.NOTES),
                     ()->selectTab(Tab.PARCEL),()->selectTab(Tab.REPEAT),
                     task->openList(renderedAt.toLocalDate(),task.id()),this::completeTask),-1,-1);
+            long generation = renderGeneration;
+            reads.execute(() -> {
+                int count = NoteStore.count(getApplicationContext());
+                runOnUiThread(() -> {
+                    if (generation != renderGeneration || isDestroyed() || !dashboard()) return;
+                    noteCount = count;
+                    home.showNoteCount(count);
+                });
+            });
             return;
         }
         // Apply the same partition before either sort order or date grouping.
@@ -965,9 +956,6 @@ public final class MainActivity extends Activity {
             long start=selectedDay.atStartOfDay(zone).toInstant().toEpochMilli();
             long end=selectedDay.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli();
             visible.removeIf(t->t.due()==null || t.due()<start || t.due()>=end);
-        } else if (!viewingOverdue) {
-            TaskCategory category = selectedTab == Tab.WORK ? TaskCategory.WORK : TaskCategory.DAILY;
-            visible.removeIf(task -> task.category()!=category);
         }
         if (visible.stream().noneMatch(task -> task.id() == expandedTaskId)) {
             expandedTaskId = NO_EXPANDED_TASK;
@@ -978,7 +966,7 @@ public final class MainActivity extends Activity {
             dismissSort();
             taskSort.setVisibility(View.GONE);
             String message = viewingOverdue ? "没有超时待办" : selectedDay!=null ? "当天暂无待办"
-                    : selectedTab==Tab.WORK ? "暂无工作待办" : "暂无日常待办";
+                    : "暂无待办";
             add(taskList,ThemeUi.emptyMessage(this,message),0);
             return;
         }

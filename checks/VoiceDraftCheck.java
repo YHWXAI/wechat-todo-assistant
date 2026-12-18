@@ -8,12 +8,16 @@ public class VoiceDraftCheck {
     public static void main(String[] args){
         String raw="明天早上8点提醒我拿快递";
         VoiceDraft d=parse(raw);
-        assert d.type.equals("DAILY")&&d.title.equals("拿快递")&&d.body.equals(raw):d.title;
+        assert d.type.equals("TASK")&&d.title.equals("拿快递")&&d.body.equals(raw):d.title;
         assert d.due==NOW.plusDays(1).withHour(8).withMinute(0).toInstant().toEpochMilli();
         d=parse("明天下午三点半，提醒我给客户发报价单。");
-        assert d.type.equals("WORK")&&d.title.equals("给客户发报价单"):d.title;
+        assert d.type.equals("TASK")&&d.title.equals("给客户发报价单"):d.title;
         assert d.due==NOW.plusDays(1).withHour(15).withMinute(30).toInstant().toEpochMilli();
         assert parse("买菜").due==null;
+        for(String example : new String[]{"给客户发报价单","买牛奶","日常待办：寄合同","工作待办：取快递"}){
+            assert parse(example).type.equals("TASK") : example;
+            assert VoiceDraft.parse(example,"TASK",NOW).type.equals("TASK") : example;
+        }
         assert parse("今天早上八点拿快递").due==null;
         assert parse("十分钟后提醒我关火").due==NOW.plusMinutes(10).toInstant().toEpochMilli();
         d=parse("记一条笔记，明天下午三点的会议改到线上");
@@ -37,7 +41,7 @@ public class VoiceDraftCheck {
         assert d.kind==3&&d.month==5&&d.day==12&&d.title.equals("买花"):d.title;
         assert !parse("每年2月31日提醒我").warning.isEmpty();
         assert parse("明天早上 ８：００，提醒我拿快递").due.equals(parse(raw).due);
-        assert parse("明天下午三点提醒我提交工作日报").type.equals("WORK");
+        assert parse("明天下午三点提醒我提交工作日报").type.equals("TASK");
         assert VoiceDraft.parse("笔记本型号是 A12","NOTES",NOW).body.equals("笔记本型号是 A12");
         assert !VoiceDraft.parse("浇花","REPEAT",NOW).hasClock;
         assert parse("从明天开始每天早上七点提醒我吃药").start.equals(NOW.toLocalDate().plusDays(1));

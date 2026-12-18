@@ -26,8 +26,7 @@ final class VoiceDraft {
         String s=java.text.Normalizer.normalize(text,java.text.Normalizer.Form.NFKC).replaceAll("[ \\t]+(?=[点时分秒年月日号])","").replace('：',':');
         s=s.replaceAll("(?<=[早晚上下午点时]) +(?=[0-9一二三四五六七八九十两])","");
         d.type=forced!=null?forced:NOTE.matcher(s).find()?"NOTES":TIMER.matcher(s).find()?"TIMER":
-                REPEAT.matcher(s).find()?"REPEAT":s.startsWith("工作待办")?"WORK":s.startsWith("日常待办")?"DAILY":
-                TaskCategory.classify(s,null).name();
+                REPEAT.matcher(s).find()?"REPEAT":"TASK";
         d.body=text;
         if(d.type.equals("NOTES")){
             String note=forced!=null?text:NOTE.matcher(text).replaceFirst("").replaceFirst("^[，,:：\\s]+","");
@@ -36,7 +35,7 @@ final class VoiceDraft {
             return d;
         }
         d.start=now.toLocalDate();
-        String action=s.strip().replaceFirst("^(?:请|帮我|给我|设置|添加|新建|一条|日常待办|工作待办|固定提醒|固定待办|提醒我|记得|在|，|,|:|\\s)+","");
+        String action=s.strip().replaceFirst("^(?:请|帮我|给我|设置|添加|新建|一条|固定提醒|固定待办|(?:日常|工作)?待办|提醒我|记得|在|，|,|:|\\s)+","");
         if(d.type.equals("REPEAT"))action=d.repeat(action,now);
         else if(d.type.equals("TIMER"))action=d.timer(action,now);
         else {

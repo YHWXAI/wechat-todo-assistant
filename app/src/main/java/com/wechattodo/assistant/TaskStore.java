@@ -28,15 +28,13 @@ final class TaskStore extends SQLiteOpenHelper {
 
     record Origin(String packageName, String sender) {}
 
+    // legacyCategory is opaque metadata used only to guard snapshot deletion of old rows.
     record Task(long id, String source, String body, Long due, boolean done, boolean reminded,
-                TaskCategory manualCategory, Origin origin, String originalBody, String title) {
-        Task(long id,String source,String body,Long due,boolean done,boolean reminded,TaskCategory category,Origin origin,String original){
-            this(id,source,body,due,done,reminded,category,origin,original,null);
+                String legacyCategory, Origin origin, String originalBody, String title) {
+        Task(long id,String source,String body,Long due,boolean done,boolean reminded,String legacyCategory,Origin origin,String original){
+            this(id,source,body,due,done,reminded,legacyCategory,origin,original,null);
         }
         String display(){return title==null||title.isBlank()?body:title;}
-        TaskCategory category() {
-            return manualCategory == null ? TaskCategory.classify(body, source) : manualCategory;
-        }
     }
 
     static synchronized TaskStore get(Context context) {
@@ -155,7 +153,7 @@ final class TaskStore extends SQLiteOpenHelper {
                     }
                 }
             }
-            long id = insertTask(database, source, body, due, null, origin);
+            long id = insertTask(database, source, body, due, origin);
             database.setTransactionSuccessful();
             return new Task(id, source, body, due, false, false, null, origin, null);
         } finally {
@@ -195,12 +193,11 @@ final class TaskStore extends SQLiteOpenHelper {
         return false;
     }
 
-    long importTask(long id,String source,String title,String body,Long due,TaskCategory category){
+    long importTask(long id,String source,String title,String body,Long due){
         ContentValues v=new ContentValues();
         v.put("title",title);
         v.put("body",body);
         v.put("due",due);
-        v.put("manual_category",category.name());
         SQLiteDatabase db=getWritableDatabase();
         if(id==0){
             v.put("source",source);
@@ -218,20 +215,12 @@ final class TaskStore extends SQLiteOpenHelper {
         }
     }
 
-    void addManual(String body, Long due, TaskCategory category) {
-        String text = body.strip();
-        if (text.isEmpty()) throw new IllegalArgumentException("Empty task");
-        insertTask(getWritableDatabase(), MANUAL_SOURCE, text, due, category, null);
-    }
-
-    private static long insertTask(SQLiteDatabase database, String source, String body, Long due,
-                                   TaskCategory category, Origin origin) {
+    private static long insertTask(SQLiteDatabase database, String source, String body, Long due, Origin origin) {
         ContentValues values = new ContentValues();
         values.put("source", source);
         values.put("body", body);
         if(MANUAL_SOURCE.equals(source)&&origin==null)values.put("title",TaskText.title(body));
         values.put("due", due);
-        if (category != null) values.put("manual_category", category.name());
         if (origin != null) {
             values.put("app_package", origin.packageName());
             values.put("sender", origin.sender());
@@ -335,7 +324,7 @@ final class TaskStore extends SQLiteOpenHelper {
                 int count = db.delete("tasks", "_id=? AND due=? AND body=? AND done=0 AND withdrawn=0"
                         + " AND title IS ? AND manual_category IS ?",
                         new String[]{Long.toString(task.id()), Long.toString(task.due()), task.body(),
-                                task.title(), task.manualCategory() == null ? null : task.manualCategory().name()});
+                                task.title(), task.legacyCategory()});
                 if (count == 1) removed.add(task.id());
             }
             db.setTransactionSuccessful();
@@ -385,14 +374,11 @@ final class TaskStore extends SQLiteOpenHelper {
     }
 
     private static Task read(Cursor cursor) {
-        String storedCategory = cursor.getString(6);
-        TaskCategory category = TaskCategory.DAILY.name().equals(storedCategory) ? TaskCategory.DAILY
-                : TaskCategory.WORK.name().equals(storedCategory) ? TaskCategory.WORK : null;
         String packageName = cursor.getString(7);
         String sender = cursor.getString(8);
         Origin origin = packageName == null && sender == null ? null : new Origin(packageName, sender);
         return new Task(cursor.getLong(0), cursor.getString(1), cursor.getString(2),
-                cursor.isNull(3) ? null : cursor.getLong(3), cursor.getInt(4) != 0, cursor.getInt(5) != 0, category,
+                cursor.isNull(3) ? null : cursor.getLong(3), cursor.getInt(4) != 0, cursor.getInt(5) != 0, cursor.getString(6),
                 origin, cursor.getString(9),cursor.getString(10));
     }
 
